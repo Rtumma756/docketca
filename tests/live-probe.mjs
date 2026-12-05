@@ -15,10 +15,12 @@ check("home returns 200", home.status === 200, `got ${home.status}`);
 for (const needle of ["DocketCA", "Demo prototype", "Why this date?", "stepper", "view-today", "EN | FR"]) {
   check(`home contains "${needle}"`, home.text.includes(needle));
 }
-for (const f of ["/rules.js", "/i18n.js", "/seed.js", "/app.js", "/styles.css"]) {
+for (const f of ["/rules.js", "/i18n.js", "/seed.js", "/app.js", "/fin.js", "/finance.js", "/styles.css"]) {
   const r = await get(f);
   check(`${f} returns 200 (${r.text.length} bytes)`, r.status === 200 && r.text.length > 500, `got ${r.status}`);
 }
 check("rules.js served contains Rule 3.01", (await get("/rules.js")).text.includes("3.01"));
+check("fin.js served contains five views", (await get("/fin.js")).text.includes("Firm-wide BI"));
+check("finance.js served contains forecast", (await get("/finance.js")).text.includes("forecastRunway"));
 console.log(`\nLive probe (${BASE}): ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
