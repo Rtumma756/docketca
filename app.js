@@ -1,11 +1,13 @@
 // DocketCA — Phase 1 prototype. Browser-only, localStorage, no server, no keys.
 // Demo honesty: every date is illustrative; rule sets carry a DEMO badge.
-import { buildChart, buildLimitation, RULE_SETS, HOLIDAYS, iso, parseISO, addCalDays, fmtDate, fmtDateShort, plainDue, DEMO_NOTICE } from "./rules.js";
+import { buildChart, buildLimitation, RULE_SETS, HOLIDAYS, iso, parseISO, addCalDays, fmtDate, fmtDateShort, plainDue, DEMO_NOTICE, computeDeadline, computeDaysBefore, previewDragMove, cascadeRows } from "./rules.js";
 import { renderFinancials, finSummaryLine, renderMatterDetail, renderFirmBI } from "./fin.js";
 import { t } from "./i18n.js";
 import { buildSeed, USERS, CURRENT_USER_ID } from "./seed.js";
+import { isPossibleDuplicate } from "./finance.js";
+import { canDo, roleLabelKey } from "./permissions.js";
 
-const KEY = "docketca-v1";
+const KEY = "docketca-v2"; // v2: clean seed with the Law Clerk profile (v1 state was polluted by the Dec 5 UAT and is discarded)
 let S = load();
 let view = "today";
 let todayFilter = "everyone";
@@ -17,6 +19,7 @@ let calCursor = new Date();
 let undoStack = [];
 let pendingChart = null; // {jur, trigger, matterId|null, lines, excluded:Set}
 let pendingCascade = null;
+let pendingDrag = null; // {deadlineId, matterId, newDateISO, affected:[{id,lineId,name,nameFr,oldDateISO,newDateISO,moved,steps,holidaysSkipped}]}
 let swipeTarget = null;
 
 function load() {
@@ -35,6 +38,33 @@ const L = (key) => t(S.lang, key);
 const user = (id) => S.users.find((u) => u.id === id) || { name: id, initials: "?" };
 const matter = (id) => S.matters.find((m) => m.id === id);
 const deadline = (id) => S.deadlines.find((d) => d.id === id);
+// ---------- Profiles & permissions (Law Clerk) ----------
+// The current profile is a switchable persona, not a login (Phase 1 has
+// no server and no auth). The Law Clerk does docketing work; the four
+// lawyer-only actions are gated in permissions.js.
+function currentRole() { return user(S.currentUserId)?.role || "Lawyer"; }
+function roleLabel(role) { const k = roleLabelKey(role); return k ? L(k) : role; }
+// Guard for a lawyer-only action: shows the plain-words block, logs the
+// attempt in the audit trail, and changes nothing. Returns true when the
+// action was blocked (callers return early).
+function blockIfLawyerOnly(action, what) {
+  if (canDo(currentRole(), action)) return false;
+  const msg = L("needsLawyer");
+  log(`Blocked (${currentRole()}): ${what} — ${msg}`);
+  toast(msg);
+  return true;
+}
+// Lock tag beside a lawyer-only button while the clerk profile is active.
+// The button stays clickable so the attempt shows the block message.
+function lawyerOnlyTag() {
+  return currentRole() === "Law Clerk" ? `<span class="tag lawyer-only">🔒 ${esc(L("lawyerOnly"))}</span>` : "";
+}
+function fillProfileSwitcher() {
+  const sel = $("profile-switcher");
+  if (!sel) return;
+  sel.innerHTML = S.users.map((u) => `<option value="${u.id}" ${u.id === S.currentUserId ? "selected" : ""}>${esc(u.name)} — ${esc(roleLabel(u.role))}</option>`).join("");
+  sel.value = S.currentUserId;
+}
 const todayISO = () => iso(new Date());
 function daysUntil(dateISO) {
   const a = new Date(); a.setHours(0, 0, 0, 0);
@@ -90,6 +120,12 @@ function applyLang() {
     "snooze-title": "snooze", "snooze-note": "snoozeNote", "lbl-snooze-reason": "snoozeReason",
     "lbl-snooze-until": "snoozeUntil", "cascade-title": "cascadePreview",
     "cascade-note": "notifyOwners", "review-hint": "nothingAdded",
+    "matter-form-title": "matterFormTitle", "lbl-matter-name": "matterName",
+    "lbl-matter-client": "matterClient", "lbl-matter-number": "matterNumber",
+    "lbl-matter-court": "matterCourt", "lbl-matter-area": "matterPracticeArea",
+    "lbl-matter-fee": "matterFeeArrangement", "lbl-matter-budget": "matterBudget",
+    "lbl-matter-lead": "matterLead", "lbl-matter-trigger": "matterTrigger",
+    "lbl-matter-trigger-date": "matterTriggerDate",
     "reminder-defaults": "reminderDefaults", "sync-sim-note": "syncSimulated",
     "drag-hint": "dragHint", "audit-desc": "auditDesc",
     "order-hint": "orderHint", "drop-text": "dropOrder",
@@ -123,12 +159,53 @@ function applyLang() {
   $("snooze-cancel").textContent = L("cancel");
   $("cascade-confirm").textContent = L("confirm");
   $("cascade-cancel").textContent = L("cancel");
+  $("matter-save").textContent = L("matterCreate");
+  $("matter-cancel").textContent = L("cancel");
   $("discard-review").textContent = L("discard");
   $("review-unchecked").textContent = L("reviewUnchecked");
   $("rule-change-open").textContent = L("reviewEach");
   document.querySelectorAll("#today-filters .chip").forEach((c) => {
     c.textContent = L(c.dataset.filter === "mine" ? "mine" : c.dataset.filter === "everyone" ? "everyone" : "critical");
   });
+  // Strings that were hardcoded English in index.html and never translated.
+  $("step1-sample").textContent = L("step1Sample");
+  $("step2-sample").textContent = L("step2Sample");
+  $("step3-sample").textContent = L("step3Sample");
+  const step3Chip = document.querySelector(".step-card[data-step='3'] .art-chip");
+  if (step3Chip) step3Chip.textContent = L("step3Chip");
+  $("matter-back").textContent = "← " + L("navMatters");
+  document.querySelectorAll("#view-calendar .chips .chip").forEach((c) => {
+    const key = c.dataset.calview ? { month: "calMonth", week: "calWeek", agenda: "calAgenda" }[c.dataset.calview] : { mine: "calMine", all: "calAll" }[c.dataset.calscope];
+    if (key) c.textContent = L(key);
+  });
+  $("cmdk-input").placeholder = L("searchPlaceholder");
+  $("snooze-reason").placeholder = L("snoozeReasonPlaceholder");
+  $("f-manual-name").placeholder = L("manualNamePlaceholder");
+  const roleSel = $("setup-role");
+  if (roleSel) [...roleSel.options].forEach((o) => { o.textContent = L({ lawyer: "lawyer", paralegal: "paralegal", solo: "solo", admin: "admin" }[o.value] || o.value); });
+  const startSel = $("setup-start");
+  if (startSel) [...startSel.options].forEach((o) => { o.textContent = L({ sample: "sampleMatter", import: "importOpt", real: "realDeadline" }[o.value] || o.value); });
+  const trigSel = $("f-event");
+  if (trigSel) [...trigSel.options].forEach((o) => { o.textContent = triggerEventLabel(o.value); });
+  $("profile-label").textContent = L("profile");
+  $("profile-switcher").setAttribute("aria-label", L("switchProfile"));
+  fillProfileSwitcher();
+}
+
+// Trigger events are stored as English data values (they are also the
+// buildChart input); display them through the i18n map so FR never shows
+// a raw English event name. Unknown values pass through unchanged.
+function triggerEventLabel(value) {
+  const key = {
+    "Service of statement of claim": "triggerEventClaim",
+    "Service of notice of civil claim": "triggerEventCivilClaim",
+    "Service of application record": "triggerEventApplication",
+    "Discovery": "triggerEventDiscovery",
+    "Court order": "courtOrder",
+    "Manual entry": "manualEntry",
+    "Import": "importTitle",
+  }[value];
+  return key ? L(key) : value;
 }
 
 // ---------- router ----------
@@ -299,11 +376,10 @@ function renderToday() {
   // Matter picker options
   const mp = $("matter-picker");
   mp.innerHTML = `<option value="">${esc(L("navMatters"))}: All</option>` + S.matters.map((m) => `<option value="${m.id}" ${matterFilter === m.id ? "selected" : ""}>${esc(m.name)}</option>`).join("");
-  // Sync badge
-  const g = S.sync.google, o = S.sync.outlook;
-  const badge = g.status === "error" || o.status === "error" ? "warn" : "ok";
-  const txt = `${o.status === "error" ? "○" : "●"} Outlook ${o.status === "error" ? L("syncError") : L("connected")} · ${g.status === "error" ? "○" : "●"} Google ${g.status === "error" ? L("syncError") : L("connected")}`;
-  for (const id of ["sync-badge-today", "sync-badge-cal"]) { const b = $(id); if (b) { b.className = "sync-badge " + badge; b.textContent = txt; } }
+  // Sync badge — shared by the Today and Calendar views, so it is a
+  // function both renderers call: the Calendar badge used to stay in the
+  // previous language when the user toggled FR while on the Calendar view.
+  renderSyncBadges();
   // Rule-change banner
   const open = S.ruleChanges.filter((r) => r.status === "open" && r.affected.some((a) => a.accepted === null));
   $("rule-change-banner").classList.toggle("hidden", !open.length);
@@ -315,6 +391,12 @@ function renderToday() {
   }
   renderWhy();
 }
+function renderSyncBadges() {
+  const g = S.sync.google, o = S.sync.outlook;
+  const badge = g.status === "error" || o.status === "error" ? "warn" : "ok";
+  const txt = `${o.status === "error" ? "○" : "●"} Outlook ${o.status === "error" ? L("syncError") : L("connected")} · ${g.status === "error" ? "○" : "●"} Google ${g.status === "error" ? L("syncError") : L("connected")}`;
+  for (const id of ["sync-badge-today", "sync-badge-cal"]) { const b = $(id); if (b) { b.className = "sync-badge " + badge; b.textContent = txt; } }
+}
 function selectDeadline(id) {
   selectedDeadlineId = id;
   renderWhy();
@@ -323,6 +405,50 @@ function selectDeadline(id) {
 }
 
 // ---------- Why this date? — the most complete panel in the app ----------
+// Counting steps are rendered in the current language at render time,
+// never from the stored English strings: chart and limitation deadlines
+// are recomputed from their rule line, order deadlines from their calc
+// (hearing date + days), and manual / imported / dragged deadlines use a
+// template in the current language. Stored English steps are only a
+// fallback when nothing can be recomputed.
+function displaySteps(dl, m) {
+  const lang = S.lang;
+  if (dl.movedInfo) {
+    return { steps: [L("dragMovedNote").replace("{from}", dl.movedInfo.from).replace("{to}", dl.movedInfo.to)], holidaysSkipped: [] };
+  }
+  if ((dl.source === "chart" || dl.source === "trigger") && dl.lineId && m) {
+    const rs = RULE_SETS[m.jur];
+    const line = rs?.lines.find((l) => l.id === dl.lineId);
+    if (line) {
+      const chart = buildChart(m.jur, { date: m.triggerDate, time: m.triggerTime, event: m.triggerEvent }, new Set(), lang);
+      const item = chart.find((c) => c.lineId === dl.lineId);
+      if (item) return { steps: item.steps, holidaysSkipped: item.holidaysSkipped };
+    }
+  }
+  if (dl.source === "limitation" && dl.discoveryDate && m) {
+    const lim = buildLimitation(m.jur, dl.discoveryDate, lang);
+    return { steps: lim.steps, holidaysSkipped: lim.holidaysSkipped };
+  }
+  if (dl.source === "order" && m) {
+    if (!dl.orderCalc) return { steps: [L("dateStatedInOrder")], holidaysSkipped: dl.holidaysSkipped || [] };
+    const hearing = S.orders[0]?.proposed.find((p) => p.id === "prop-hearing");
+    if (hearing) {
+      const anchor = parseISO(hearing.dateISO);
+      const r = dl.orderCalc.type === "daysBefore"
+        ? computeDaysBefore(anchor, dl.orderCalc.n, m.jur, lang)
+        : computeDeadline(anchor, dl.orderCalc.n, m.jur, null, lang);
+      return { steps: r.steps, holidaysSkipped: r.holidaysSkipped };
+    }
+  }
+  if (dl.source === "manual") {
+    return { steps: [L("manualDeadlineNote").replace("{name}", user(dl.createdBy)?.name || "")], holidaysSkipped: [] };
+  }
+  if (dl.source === "imported") {
+    const src = String((dl.steps || [])[0] || "").match(/^Imported from (.+) — not recalculated/)?.[1] || "";
+    return { steps: [L("importedDeadlineNote").replace("{src}", src)], holidaysSkipped: [] };
+  }
+  return { steps: dl.steps || [], holidaysSkipped: dl.holidaysSkipped || [] };
+}
 function renderWhy() {
   const panel = $("why-panel");
   const slot = $("why-slot");
@@ -334,15 +460,16 @@ function renderWhy() {
   const st = statusOf(dl);
   const name = S.lang === "fr" ? dl.nameFr : dl.name;
   const hist = (dl.history || []).map((h) => `<li>${esc(h.at)} — ${esc(user(h.by).name)}: ${esc(h.what)}</li>`).join("");
-  const steps = (dl.steps || []).map((s, i) => `<li>${esc(s)}</li>`).join("");
-  const skipped = (dl.holidaysSkipped || []).map((h) => `${esc(h.name)} (${esc(h.date)})`).join(", ") || "—";
+  const disp = displaySteps(dl, m);
+  const steps = (disp.steps || []).map((s) => `<li>${esc(s)}</li>`).join("");
+  const skipped = (disp.holidaysSkipped || []).map((h) => `${esc(h.name)} (${esc(h.date)})`).join(", ") || "—";
   const rc = S.ruleChanges.find((r) => r.status === "open" && r.affected.some((a) => a.deadlineId === dl.id && a.accepted === null));
   $("why-title").textContent = L("whyDate");
   $("why-body").innerHTML = `
     <div class="why-name">${esc(name)}</div>
     <div class="why-due ${st === "Overdue" ? "" : "ok"}">${esc(plainDue(parseISO(dl.dateISO), new Date(), S.lang))}${st === "Overdue" ? ` (${esc(L("statusOverdue"))})` : ""}</div>
     <div class="why-rows">
-      <div><dt>${esc(L("trigger"))}</dt><dd>${esc(dl.triggerEvent)} — ${esc(m ? m.triggerDate : "")}</dd></div>
+      <div><dt>${esc(L("trigger"))}</dt><dd>${esc(triggerEventLabel(dl.triggerEvent))} — ${esc(m ? m.triggerDate : "")}</dd></div>
       <div><dt>${esc(L("rule"))}</dt><dd>${esc(dl.citation)}</dd></div>
       <div><dt>${esc(L("counting"))}</dt><dd><ol class="why-steps">${steps}</ol></dd></div>
       <div><dt>${esc(L("holidaysSkipped"))}</dt><dd>${skipped}</dd></div>
@@ -352,7 +479,7 @@ function renderWhy() {
     </div>
     <div class="verify-history"><strong>${esc(L("history"))}</strong><ul>${hist || `<li>—</li>`}</ul></div>
     <div class="why-actions">
-      <button class="primary-btn" id="why-verify">✓ ${esc(L("verify"))}</button>
+      <button class="primary-btn" id="why-verify">✓ ${esc(L("verify"))}</button>${dl.critical ? lawyerOnlyTag() : ""}
       <button class="ghost-btn" id="why-history">${esc(L("history"))}</button>
       <button class="ghost-btn" id="why-report">${esc(L("reportProblem"))}</button>
     </div>
@@ -367,6 +494,9 @@ function renderWhy() {
 function verifyDeadline(id) {
   const dl = deadline(id);
   if (!dl) return;
+  // Verifying a critical date is the W8 second-person check — lawyer-only.
+  // Non-critical verification stays open to the clerk (routine docketing).
+  if (dl.critical && blockIfLawyerOnly("verifyCritical", `verify critical date “${dl.name}”`)) return;
   const prev = { by: dl.verifiedBy, at: dl.verifiedAt };
   dl.verifiedBy = S.currentUserId;
   dl.verifiedAt = new Date().toISOString().slice(0, 16).replace("T", " ");
@@ -410,6 +540,63 @@ function fillMatterSelects() {
   const opts = S.matters.map((m) => `<option value="${m.id}">${esc(m.number)} — ${esc(m.name)}</option>`).join("");
   $("f-matter").innerHTML = opts;
   $("f-manual-matter").innerHTML = opts;
+}
+// ---------- NEW MATTER (real form — "Add matter" used to open the Add
+// deadline form, so the matter list could only ever hold the 3 seeds) ----------
+function openMatterForm() {
+  $("mf-lead").innerHTML = S.users.map((u) => `<option value="${u.id}">${esc(u.name)}</option>`).join("");
+  $("mf-trigger").innerHTML = ["Service of statement of claim", "Service of notice of civil claim", "Service of application record", "Discovery"].map((e) => `<option value="${esc(e)}">${esc(triggerEventLabel(e))}</option>`).join("");
+  $("mf-fee").innerHTML = [["Hourly", "feeHourly"], ["Fixed fee", "feeFixed"], ["Contingency", "feeContingency"]].map(([v, k]) => `<option value="${v}">${esc(L(k))}</option>`).join("");
+  $("mf-trigger-date").value = todayISO();
+  $("matter-modal").classList.remove("hidden");
+}
+function saveMatterForm() {
+  const name = $("mf-name").value.trim();
+  const client = $("mf-client").value.trim();
+  const triggerDate = $("mf-trigger-date").value;
+  if (!name || !client || !triggerDate) { toast(L("matterName") + " / " + L("matterClient") + " / " + L("matterTriggerDate")); return; }
+  const jur = $("mf-court").value;
+  const budget = Math.max(0, parseFloat($("mf-budget").value) || 0);
+  const number = $("mf-number").value.trim() || `M-2026-${String(160 + S.matters.length).padStart(4, "0")}`;
+  const m = {
+    id: `m-${Date.now()}`, number, client, name,
+    court: $("mf-court").selectedOptions[0].textContent, jur, proceeding: "Civil action",
+    lead: $("mf-lead").value, owner: S.currentUserId,
+    triggerEvent: $("mf-trigger").value, triggerDate, triggerTime: "12:00", status: "Open",
+    practiceArea: $("mf-area").value.trim() || "Litigation",
+    feeArrangement: $("mf-fee").value, billing: "Clio (simulated)", clientShare: true,
+  };
+  S.matters.push(m);
+  // Build the rule chart from the trigger, exactly as the seed does, so the
+  // new matter arrives with real deadlines — not an empty shell.
+  const chart = buildChart(jur, { date: triggerDate, time: "12:00", event: m.triggerEvent });
+  let n = S.deadlines.length;
+  for (const item of chart) {
+    n++;
+    S.deadlines.push({
+      id: `dl-${n}`, matterId: m.id, lineId: item.lineId,
+      name: item.name, nameFr: item.nameFr, dateISO: item.dateISO, steps: item.steps,
+      holidaysSkipped: item.holidaysSkipped, citation: item.citation,
+      ruleVersion: item.ruleVersion, lastVerified: item.lastVerified,
+      serviceMethod: item.serviceMethod, critical: item.critical, firmRule: item.firmRule,
+      dependsOn: item.dependsOn, triggerEvent: item.triggerEvent, source: "chart",
+      status: "Confirmed", owner: m.owner, backup: "u-roy", clientVisible: true,
+      verifiedBy: null, verifiedAt: null, reviewNeeded: false,
+      createdBy: S.currentUserId, createdAt: todayISO(),
+      history: [{ at: todayISO(), by: S.currentUserId, what: "Created from rule chart" }],
+    });
+  }
+  // Empty finance shell: budget set, no entries yet, trust $0.
+  S.finance[m.id] = { budget, trust: 0, retainer: { transactions: [], replenishment: null }, suggested: [], entries: [] };
+  save();
+  log(`Matter created: ${m.name} (${m.number}) — ${chart.length} deadlines from rule chart`, m.id);
+  $("matter-modal").classList.add("hidden");
+  fillMatterSelects();
+  toast(L("matterCreated") + " ✓");
+  currentMatterId = m.id;
+  renderMatters();
+  renderMatterDetail();
+  showView("matter");
 }
 function buildChartFlow() {
   const jur = $("f-court").value;
@@ -468,9 +655,15 @@ function renderWhyForItem(item) {
 function confirmChart() {
   if (!pendingChart) return;
   const m = matter(pendingChart.matterId);
-  let n = 0;
+  let n = 0, skipped = 0;
   for (const item of pendingChart.lines) {
     if (pendingChart.excluded.has(item.lineId)) continue;
+    // Confirming the same chart twice used to create a second deadline for
+    // the same rule line (same matter + lineId) — the cascade preview then
+    // showed both generations. A line that already has an open deadline is
+    // left alone; the user edits that deadline instead of duplicating it.
+    const existing = S.deadlines.find((d) => d.matterId === m.id && d.lineId === item.lineId && d.status !== "Done");
+    if (existing) { skipped++; continue; }
     n++;
     S.deadlines.push({
       id: `dl-${Date.now()}-${n}`, matterId: m.id, lineId: item.lineId,
@@ -485,24 +678,23 @@ function confirmChart() {
       history: [{ at: todayISO(), by: S.currentUserId, what: "Created from rule chart" }],
     });
   }
-  log(`Confirmed chart for ${m.name} — ${n} deadlines`, m.id);
+  log(`Confirmed chart for ${m.name} — ${n} deadlines${skipped ? ` (${skipped} ${L("alreadyThere")})` : ""}`, m.id);
   save();
   pendingChart = null;
-  toast(L("confirm") + ` — ${n} ${L("navToday")}`);
+  toast(L("confirm") + ` — ${n} ${L("navToday")}${skipped ? ` · ${skipped} ${L("alreadyThere")}` : ""}`);
   showStep(3);
 }
 
 // ---------- CASCADE (W4) ----------
+// One row per rule line — see cascadeRows() in rules.js for the dedupe
+// (double-confirmed charts used to list both generations, and the
+// trigger-dependent lines were silently dropped by a source filter).
 function openCascade(matterId, newTriggerDate) {
   const m = matter(matterId);
-  const oldItems = S.deadlines.filter((d) => d.matterId === matterId && d.source === "chart" && d.status !== "Done");
   const trigger = { date: newTriggerDate, time: m.triggerTime, event: m.triggerEvent };
-  const fresh = buildChart(m.jur, trigger, new Set(), S.lang);
-  const rows = oldItems.map((old) => {
-    const nw = fresh.find((f) => f.lineId === old.lineId);
-    return { id: old.id, name: old.name, nameFr: old.nameFr, oldDateISO: old.dateISO, newDateISO: nw ? nw.dateISO : old.dateISO, newItem: nw };
-  }).filter((r) => r.oldDateISO !== r.newDateISO);
-  pendingCascade = { matterId, newTriggerDate, rows };
+  const currentTrigger = { date: m.triggerDate, time: m.triggerTime, event: m.triggerEvent };
+  const { rows, superseded } = cascadeRows(S.deadlines, matterId, currentTrigger, trigger, m.jur, S.lang);
+  pendingCascade = { matterId, newTriggerDate, rows, superseded };
   $("cascade-body").innerHTML = rows.length ? `
     <table><thead><tr><th>${esc(L("fileServed"))}</th><th>${esc(L("oldDate"))}</th><th>${esc(L("newDate"))}</th></tr></thead>
     <tbody>${rows.map((r) => `<tr><td>${esc(S.lang === "fr" ? r.nameFr : r.name)}</td><td>${esc(r.oldDateISO)}</td><td><strong>${esc(r.newDateISO)}</strong></td></tr>`).join("")}</tbody></table>`
@@ -521,12 +713,18 @@ function confirmCascade() {
     dl.history = dl.history || [];
     dl.history.push({ at: todayISO(), by: S.currentUserId, what: `Trigger moved: ${r.oldDateISO} → ${r.newDateISO}` });
   }
+  // The non-canonical generation for a duplicated line is superseded by
+  // this recalculation — it is removed, not left as a second deadline for
+  // the same rule line. The undo restores it.
+  const removed = (pendingCascade.superseded || []).map((id) => S.deadlines.find((d) => d.id === id)).filter(Boolean);
+  for (const dl of removed) S.deadlines.splice(S.deadlines.indexOf(dl), 1);
   m.triggerDate = pendingCascade.newTriggerDate;
   save();
-  log(`Trigger date moved for ${m.name} → ${pendingCascade.newTriggerDate}; ${pendingCascade.rows.length} deadlines recalculated`, m.id);
+  log(`Trigger date moved for ${m.name} → ${pendingCascade.newTriggerDate}; ${pendingCascade.rows.length} deadlines recalculated${removed.length ? `; ${removed.length} duplicate deadline${removed.length > 1 ? "s" : ""} superseded` : ""}`, m.id);
   $("cascade-modal").classList.add("hidden");
   showUndo(L("cascadePreview") + " — " + m.name, () => {
     for (const p of prev) { const dl = deadline(p.id); dl.dateISO = p.dateISO; dl.steps = p.steps; }
+    for (const dl of removed) S.deadlines.push(dl);
     m.triggerDate = prevTrigger;
     save();
   });
@@ -575,7 +773,7 @@ function renderReview() {
         </div>
         <span class="conf-chip ${p.confidence}">${p.confidence === "high" ? "98%" : p.confidence === "medium" ? "95%" : "72%"} · ${esc(L(p.confidence))}</span>
       </div>
-      <div class="src-line"><span class="src-num">${p.sourceNum}</span><span><strong>${esc(L("sourceSentence"))} ${p.sourceNum}:</strong> ${esc(p.sourceSentence)}</span></div>
+      <div class="src-line"><span class="src-num">${p.sourceNum}</span><span><strong>${esc(L("sourceSentence"))} ${p.sourceNum}:</strong> ${esc(p.calculated ? L("calculatedFromHearing") : p.sourceSentence)}</span></div>
       ${p.calculated ? `<div class="warn-line">⚠ ${esc(L("calculatedWarning"))} <button class="link-btn review-details">${esc(L("reviewEach"))}</button></div>` : ""}
       <div class="review-pickers">
         <label>${esc(L("owner"))}<select class="p-owner">${S.users.map((u) => `<option value="${u.id}" ${p.owner === u.id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></label>
@@ -593,10 +791,23 @@ function renderReview() {
     card.querySelector(".p-critical").addEventListener("change", (e) => { p.critical = e.target.checked; save(); });
     card.querySelector(".p-client").addEventListener("change", (e) => { p.clientVisible = e.target.checked; save(); });
     const rd = card.querySelector(".review-details");
-    if (rd) rd.addEventListener("click", () => { toast((p.steps || []).join(" ")); });
+    if (rd) rd.addEventListener("click", () => { toast(proposalSteps(p).join(" ")); });
     host.appendChild(card);
   }
   $("review-calendar").textContent = `${L("syncStatus")}: Outlook ${L("connected")} · Google ${L("syncError")}`;
+}
+// Counting steps for an order proposal, recomputed in the current language
+// from its calc (hearing date + days) — the stored steps are English.
+function proposalSteps(p) {
+  if (!p.calc) return [L("dateStatedInOrder")];
+  const hearing = S.orders[0]?.proposed.find((x) => x.id === "prop-hearing");
+  if (!hearing) return p.steps || [];
+  const anchor = parseISO(hearing.dateISO);
+  const m = matter(S.orders[0].matterId);
+  const r = p.calc.type === "daysBefore"
+    ? computeDaysBefore(anchor, p.calc.n, m?.jur || "ON", S.lang)
+    : computeDeadline(anchor, p.calc.n, m?.jur || "ON", null, S.lang);
+  return r.steps;
 }
 function confirmReview() {
   const order = S.orders[0];
@@ -614,6 +825,7 @@ function confirmReview() {
       critical: p.critical, firmRule: false, dependsOn: "order", triggerEvent: "Court order",
       source: "order", status: "Confirmed", owner: p.owner, backup: p.backup,
       clientVisible: p.clientVisible, verifiedBy: null, verifiedAt: null, reviewNeeded: false,
+      orderCalc: p.calc || null,
       createdBy: S.currentUserId, createdAt: todayISO(),
       history: [{ at: todayISO(), by: S.currentUserId, what: `Confirmed from order (source ${p.sourceNum})` }],
     });
@@ -640,10 +852,12 @@ function renderRuleChange() {
       <p class="hint">${esc(L("ruleVersion"))} ${esc(rc.versionFrom)} → ${esc(rc.versionTo)} · ${esc(L("lastVerified"))} ${esc(rc.effectiveFrom)}</p>
       <table><thead><tr><th>${esc(L("fileServed"))}</th><th>${esc(L("oldDate"))}</th><th>${esc(L("newDate"))}</th><th></th></tr></thead><tbody>${rows}</tbody></table>
       <div class="row-actions">
-        <button class="primary-btn rc-accept-all">${esc(L("acceptAll"))}</button>
+        <button class="primary-btn rc-accept-all">${esc(L("acceptAll"))}</button>${lawyerOnlyTag()}
         <button class="ghost-btn rc-review">${esc(L("reviewEach"))}</button>
       </div>`;
     card.querySelector(".rc-accept-all").addEventListener("click", () => {
+      // Rule sets are lawyer-reviewed — accepting a rule change is lawyer-only.
+      if (blockIfLawyerOnly("acceptRuleChange", `accept rule change ${rc.id}`)) return;
       for (const a of rc.affected) {
         if (a.accepted !== null) continue;
         a.accepted = true;
@@ -731,7 +945,7 @@ function renderMatters() {
     card.innerHTML = `
       <h2>${esc(m.name)}</h2>
       <div class="meta">${esc(m.number)} · ${esc(m.client)} · ${esc(m.court)}</div>
-      <div class="meta">${esc(L("trigger"))}: ${esc(m.triggerEvent)} — ${esc(m.triggerDate)}</div>
+      <div class="meta">${esc(L("trigger"))}: ${esc(triggerEventLabel(m.triggerEvent))} — ${esc(m.triggerDate)}</div>
       <div class="meta">${finSummaryLine(m)}</div>
       <div class="dl-tags">
         <span class="tag">${dls.length} ${esc(L("navToday"))}</span>
@@ -752,7 +966,7 @@ function renderMatterDocket(m) {
   $("matter-docket").innerHTML = `
     <div class="card">
       <div class="meta">${esc(m.number)} · ${esc(m.client)} · ${esc(m.court)} · ${esc(L("lead"))}: ${esc(user(m.lead).name)}</div>
-      <div class="meta">${esc(L("trigger"))}: ${esc(m.triggerEvent)} — <strong>${esc(m.triggerDate)}</strong> ${esc(m.triggerTime || "")}</div>
+      <div class="meta">${esc(L("trigger"))}: ${esc(triggerEventLabel(m.triggerEvent))} — <strong>${esc(m.triggerDate)}</strong> ${esc(m.triggerTime || "")}</div>
       <div class="row-actions">
         <label style="flex:1;min-width:180px">${esc(L("triggerDate"))}<input type="date" id="m-trigger-date" value="${esc(m.triggerDate)}"></label>
         <button class="primary-btn" id="m-trigger-save">${esc(L("cascadePreview"))}</button>
@@ -784,6 +998,9 @@ function renderMatterDocket(m) {
     </div>
     <div class="card"><h2>${esc(L("clientUpdate"))}</h2>
       ${updates.map((u) => `<div>• ${esc(u.at)} — ${esc(u.lang === "fr" ? "Français" : "English")} — ${esc(u.status)}</div>`).join("") || `<p class="hint">—</p>`}
+      <h3>${esc(L("clientUpdatePreview"))}</h3>
+      <div class="client-preview"><div class="client-preview-lang">English</div><pre>${esc(clientUpdateDraft(m, "en"))}</pre></div>
+      <div class="client-preview"><div class="client-preview-lang">Français</div><pre>${esc(clientUpdateDraft(m, "fr"))}</pre></div>
     </div>`;
   $("m-trigger-save").onclick = () => openCascade(m.id, $("m-trigger-date").value);
   $("m-share").onclick = () => openClientUpdate(m.id);
@@ -814,14 +1031,21 @@ function addBillingDraft(matterId, kind, label, amount) {
 }
 
 // ---------- CLIENT UPDATE (C1) + MILESTONE (C2) ----------
+// One shared draft builder: the same text is used for the docket preview
+// (both languages) and for the send-confirmation dialog. The preview used
+// to show only "—" until an update was sent — it now always renders the
+// live draft built from the matter's client-visible deadlines.
+function clientUpdateDraft(m, lang) {
+  const visible = S.deadlines.filter((d) => d.matterId === m.id && d.clientVisible && d.status !== "Done").slice(0, 5);
+  const lines = visible.map((d) => `• ${(lang === "fr" ? d.nameFr : d.name)} — ${fmtDateShort(parseISO(d.dateISO), lang)}`).join("\n");
+  return lang === "fr"
+    ? `Bonjour ${m.client},\n\nVoici les prochaines dates importantes de votre dossier ${m.number} :\n${lines || "• " + t("noUpcomingDates", "fr")}\n\nProchaine étape : nous vous aviserons dès qu'une date est confirmée.\n\n— ${m.name}`
+    : `Dear ${m.client},\n\nHere are the upcoming key dates for your matter ${m.number}:\n${lines || "• " + t("noUpcomingDates", "en")}\n\nNext step: we will let you know as soon as a date is confirmed.\n\n— ${m.name}`;
+}
 function openClientUpdate(matterId) {
   const m = matter(matterId);
-  const visible = S.deadlines.filter((d) => d.matterId === matterId && d.clientVisible && d.status !== "Done").slice(0, 5);
   const lang = S.reportLang;
-  const lines = visible.map((d) => `• ${S.lang === "fr" ? d.nameFr : d.name} — ${fmtDateShort(parseISO(d.dateISO), lang)}`).join("\n");
-  const draft = lang === "fr"
-    ? `Bonjour ${m.client},\n\nVoici les prochaines dates importantes de votre dossier ${m.number} :\n${lines}\n\nProchaine étape : nous vous aviserons dès qu'une date est confirmée.\n\n— ${m.name}`
-    : `Dear ${m.client},\n\nHere are the upcoming key dates for your matter ${m.number}:\n${lines}\n\nNext step: we will let you know as soon as a date is confirmed.\n\n— ${m.name}`;
+  const draft = clientUpdateDraft(m, lang);
   const ok = confirm(`${L("clientUpdate")} — ${lang === "fr" ? "Français" : "English"}\n\n${draft}\n\n${L("approveRequired")}: ${L("send")}?`);
   if (!ok) return;
   S.clientUpdates.push({ id: `cu-${Date.now()}`, matterId, lang, at: todayISO(), status: "Sent" });
@@ -833,6 +1057,7 @@ function openClientUpdate(matterId) {
 
 // ---------- CALENDAR ----------
 function renderCalendar() {
+  renderSyncBadges();
   const host = $("calendar-body");
   const y = calCursor.getFullYear(), mo = calCursor.getMonth();
   const first = new Date(y, mo, 1);
@@ -880,19 +1105,56 @@ function wireCalDrag(host) {
       if (!dragId) return;
       const dl = deadline(dragId);
       const newDate = cell.dataset.date;
-      if (dl && newDate !== dl.dateISO) {
-        const prev = dl.dateISO;
-        dl.dateISO = newDate;
-        dl.history = dl.history || [];
-        dl.history.push({ at: todayISO(), by: S.currentUserId, what: `Dragged on calendar: ${prev} → ${newDate} (recalculation preview shown)` });
-        save();
-        log(`Deadline “${dl.name}” moved on calendar ${prev} → ${newDate}`, dl.matterId);
-        showUndo(L("calendar") + " — " + dl.name, () => { dl.dateISO = prev; save(); });
-        render();
-      }
       dragId = null;
+      if (!dl || newDate === dl.dateISO) return;
+      // The drop shows a preview FIRST — nothing moves until the user
+      // confirms. The old code moved immediately and logged "(recalculation
+      // preview shown)" when no preview had ever been shown. Dependents
+      // are recomputed from the dragged date (same math as the cascade),
+      // so the preview lists every date that would change.
+      const m = matter(dl.matterId);
+      const preview = previewDragMove(S.deadlines, dl.id, newDate, m.jur);
+      if (!preview) return;
+      pendingDrag = { deadlineId: dl.id, matterId: dl.matterId, newDateISO: newDate, affected: preview.affected };
+      $("cascade-body").innerHTML = `
+        <table><thead><tr><th>${esc(L("fileServed"))}</th><th>${esc(L("oldDate"))}</th><th>${esc(L("newDate"))}</th></tr></thead>
+        <tbody>${preview.affected.map((r) => `<tr><td>${esc(S.lang === "fr" ? (r.nameFr || r.name) : r.name)}</td><td>${esc(r.oldDateISO)}</td><td><strong>${esc(r.newDateISO)}</strong></td></tr>`).join("")}</tbody></table>`;
+      $("cascade-modal").classList.remove("hidden");
     });
   });
+}
+function confirmDrag() {
+  if (!pendingDrag) return;
+  const dl = deadline(pendingDrag.deadlineId);
+  const prev = pendingDrag.affected.map((r) => ({ id: r.id, dateISO: r.oldDateISO, steps: deadline(r.id)?.steps, movedInfo: deadline(r.id)?.movedInfo }));
+  for (const r of pendingDrag.affected) {
+    const target = deadline(r.id);
+    if (!target) continue;
+    target.dateISO = r.newDateISO;
+    if (r.moved) {
+      // A dragged deadline is no longer rule-derived from its old parent:
+      // say so plainly instead of leaving stale math in the Why panel.
+      // movedInfo is stored structured so the Why panel can render the
+      // note in the current language at render time.
+      target.steps = [`Manually moved on calendar from ${r.oldDateISO} to ${r.newDateISO} — not recalculated from a rule. Dependents were recalculated from the new date.`];
+      target.movedInfo = { from: r.oldDateISO, to: r.newDateISO };
+      target.holidaysSkipped = [];
+    } else if (r.steps) {
+      target.steps = r.steps;
+      target.holidaysSkipped = r.holidaysSkipped;
+    }
+    target.history = target.history || [];
+    target.history.push({ at: todayISO(), by: S.currentUserId, what: `Dragged on calendar: ${r.oldDateISO} → ${r.newDateISO} (preview confirmed)` });
+  }
+  save();
+  log(`Deadline “${dl.name}” moved on calendar ${prev[0].dateISO} → ${pendingDrag.newDateISO}${pendingDrag.affected.length > 1 ? `; ${pendingDrag.affected.length - 1} dependent${pendingDrag.affected.length > 2 ? "s" : ""} recalculated` : ""}`, dl.matterId);
+  $("cascade-modal").classList.add("hidden");
+  showUndo(L("calendar") + " — " + dl.name, () => {
+    for (const p of prev) { const t = deadline(p.id); if (t) { t.dateISO = p.dateISO; if (p.steps) t.steps = p.steps; if (p.movedInfo) t.movedInfo = p.movedInfo; else delete t.movedInfo; } }
+    save();
+  });
+  pendingDrag = null;
+  render();
 }
 
 // ---------- REPORTS ----------
@@ -965,7 +1227,10 @@ function renderSettings() {
       <p class="hint" id="holidays-list"></p>
     </div>
     <div class="card"><h2>${esc(L("usersRoles"))}</h2>
-      ${S.users.map((u) => `<div>• ${esc(u.name)} — ${esc(u.role)}</div>`).join("")}
+      ${S.users.map((u) => `<div>• ${esc(u.name)} — ${esc(roleLabel(u.role))}${u.id === S.currentUserId ? ` · <strong>${esc(L("profile"))}</strong>` : ""}</div>`).join("")}
+    </div>
+    <div class="card"><h2>${esc(L("profile"))} — ${esc(user(S.currentUserId).name)} (${esc(roleLabel(currentRole()))})</h2>
+      <p class="hint">${esc(L("clerkPermissionsNote"))}</p>
     </div>
     <div class="card"><h2>${esc(L("privacyRegion"))}</h2>
       <p class="hint">${esc(L("dataRegionNote"))}</p>
@@ -1159,8 +1424,8 @@ function init() {
   });
   $("discard-review").addEventListener("click", () => { if (confirm(L("discard") + "?")) { S.orders[0].proposed.forEach((p) => { p.checked = false; }); save(); showStep(1); } });
   // Cascade
-  $("cascade-confirm").addEventListener("click", confirmCascade);
-  $("cascade-cancel").addEventListener("click", () => { $("cascade-modal").classList.add("hidden"); pendingCascade = null; });
+  $("cascade-confirm").addEventListener("click", () => { if (pendingDrag) confirmDrag(); else confirmCascade(); });
+  $("cascade-cancel").addEventListener("click", () => { $("cascade-modal").classList.add("hidden"); pendingCascade = null; pendingDrag = null; });
   // Snooze
   $("snooze-save").addEventListener("click", () => {
     const reason = $("snooze-reason").value.trim();
@@ -1179,7 +1444,19 @@ function init() {
   });
   $("snooze-cancel").addEventListener("click", closeSnooze);
   // Matters
-  $("new-matter-btn").addEventListener("click", () => { showStep(1); });
+  $("new-matter-btn").addEventListener("click", openMatterForm);
+  $("matter-save").addEventListener("click", saveMatterForm);
+  $("matter-cancel").addEventListener("click", () => $("matter-modal").classList.add("hidden"));
+  // Profile switcher: a persona, not a login. Switching re-renders so the
+  // permission gates and "mine" filters follow the new profile.
+  $("profile-switcher").addEventListener("change", (e) => {
+    S.currentUserId = e.target.value;
+    save();
+    const u = user(S.currentUserId);
+    log(`Switched profile to ${u.name} (${u.role})`);
+    render();
+  });
+  fillProfileSwitcher();
   $("matter-back").addEventListener("click", () => showView("matters"));
   // Calendar chips
   document.querySelectorAll("[data-calview]").forEach((c) => c.addEventListener("click", () => {
@@ -1213,4 +1490,4 @@ document.addEventListener("DOMContentLoaded", init);
 if (document.readyState !== "loading") init();
 
 // Shared with fin.js (circular import — runtime use only).
-export { $, esc, L, save, log, toast, user, matter, renderReports, renderMatterDocket, showView, S, currentMatterId };
+export { $, esc, L, save, log, toast, user, matter, renderReports, renderMatterDocket, showView, S, currentMatterId, currentRole, blockIfLawyerOnly, lawyerOnlyTag };

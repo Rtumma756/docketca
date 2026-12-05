@@ -3,9 +3,9 @@
 // passed it. This module imports shared helpers/state from app.js (circular
 // import, resolved at runtime — neither module reads the other's bindings
 // during evaluation).
-import { $, esc, L, save, log, toast, user, matter, renderReports, renderMatterDocket, showView, S, currentMatterId } from "./app.js";
+import { $, esc, L, save, log, toast, user, matter, renderReports, renderMatterDocket, showView, S, currentMatterId, blockIfLawyerOnly, lawyerOnlyTag } from "./app.js";
 import { iso, addCalDays } from "./rules.js";
-import { RATES, CATEGORIES, SHORT_LABELS, summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway, retainerSummary, summarizeBI, entryBilling, fmtCAD, fmtHours, entryDollars } from "./finance.js";
+import { RATES, CATEGORIES, SHORT_LABELS, summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway, retainerSummary, summarizeBI, entryBilling, fmtCAD, fmtHours, entryDollars, isPossibleDuplicate } from "./finance.js";
 
 // ---------- MATTER FINANCIALS (benchmark: "Matter financial intelligence") ----------
 // One ledger per matter is the source of truth: billed + unbilled = total
@@ -113,7 +113,11 @@ function wireLogForm(m, fin) {
     const hours = parseFloat($("fin-log-hours").value);
     if (!item || !(hours > 0)) { toast(L("workItem") + " / " + L("hours")); return; }
     const status = $("fin-log-status").value;
-    fin.entries.push({ id: `te-${Date.now()}`, date: $("fin-log-date").value, item, category: $("fin-log-cat").value, hours, status, owner: S.currentUserId, billing: status === "Billable" ? "Unbilled" : (status === "Unbilled" ? "Unbilled" : "—") });
+    // A Billable entry is invoiced by definition: there is no UI path that
+    // invoices logged time, so logging it as Billable must not land it in
+    // the Unbilled bucket. Billable → billing "Invoiced" (outstanding);
+    // Unbilled stays Unbilled; Non-billable has no billing state.
+    fin.entries.push({ id: `te-${Date.now()}`, date: $("fin-log-date").value, item, category: $("fin-log-cat").value, hours, status, owner: S.currentUserId, billing: status === "Billable" ? "Invoiced" : (status === "Unbilled" ? "Unbilled" : "—") });
     save();
     log(`Logged time for ${m.name}: ${item} — ${hours} h (${status})`, m.id);
     finLogOpen = false;
@@ -124,28 +128,33 @@ function wireLogForm(m, fin) {
   if (cancelBtn) cancelBtn.onclick = () => { finLogOpen = false; renderFinancials(m); };
 }
 
-// Vertical bar chart: value ON the bar, full label below, units in the caption.
+// Vertical bar chart: value ON the bar, full label below, units in the
+// caption — and a y-axis with units on the left (0 / half / max).
 function vBarChartHTML(byCat, valueFn, unitLabel) {
   const maxV = Math.max(1, ...Object.values(byCat).map((c) => valueFn(c)));
-  return `<div class="fin-chart">${CATEGORIES.map((c) => {
+  return `<div class="fin-chart-wrap"><div class="fin-yaxis" aria-hidden="true"><span>${fmtHours(maxV)}</span><span>${fmtHours(maxV / 2)}</span><span>${fmtHours(0)}</span></div><div class="fin-chart">${CATEGORIES.map((c) => {
     const v = valueFn(byCat[c]);
     const pctH = Math.round((v / maxV) * 100);
     return `<div class="fin-bar-col"><div class="fin-bar-val-top">${v ? fmtHours(v) : "—"}</div><div class="fin-bar" style="height:${Math.max(4, pctH)}%" title="${esc(c)}: ${fmtHours(v)}"></div><div class="fin-bar-label">${esc(SHORT_LABELS[c])}</div></div>`;
-  }).join("")}</div><p class="hint">${esc(unitLabel)}</p>`;
+  }).join("")}</div></div><p class="hint">${esc(unitLabel)}</p>`;
 }
 
-// Horizontal bars: full label + proportional bar + value at the end.
+// Horizontal bars: full label + proportional bar + value at the end, with a
+// scale axis underneath (0 / half / max, in dollars).
 function hBarRowsHTML(entries) {
   const maxV = Math.max(1, ...entries.map((e) => e.value));
   return entries.map((e) => {
     const w = Math.round((e.value / maxV) * 100);
     return `<div class="hbar-row"><span class="hbar-label">${esc(e.label)}</span><span class="hbar-track"><span class="hbar-fill" style="width:${Math.max(2, w)}%"></span></span><span class="hbar-val">${esc(e.valueLabel)}</span></div>`;
-  }).join("");
+  }).join("") + `<div class="hbar-axis" aria-hidden="true"><span></span><span class="ticks"><span>${fmtCAD(0)}</span><span>${fmtCAD(maxV / 2)}</span><span>${fmtCAD(maxV)}</span></span><span></span></div>`;
 }
 
 function budgetAlertHTML(full) {
-  if (full.pct >= 90) return `<div class="fin-alert red">⚠ ${esc(L("budgetAlert90"))}</div>`;
-  if (full.pct >= 75) return `<div class="fin-alert amber">⚠ ${esc(L("budgetAlert75"))}</div>`;
+  // The threshold is fixed (75% / 90%) but the percentage shown is the
+  // matter's ACTUAL consumption — the alert used to print a fixed "75%"
+  // while the bar showed 77%.
+  if (full.pct >= 90) return `<div class="fin-alert red">⚠ Budget ${full.pct}% ${esc(L("budgetConsumed"))} — ${esc(L("budgetAlert90Note"))}</div>`;
+  if (full.pct >= 75) return `<div class="fin-alert amber">⚠ Budget ${full.pct}% ${esc(L("budgetConsumed"))} — ${esc(L("budgetAlert75Note"))}</div>`;
   return "";
 }
 
@@ -183,6 +192,7 @@ function renderFinView1(m) {
       <h2>${esc(L("feeConsumption"))}</h2>
       <div class="fin-consume"><strong>${fmtCAD(full.billed)} ${esc(L("finUsed"))}</strong><span>${full.pct}% ${esc(L("usedOfBudget"))}</span></div>
       <div class="fin-bar-track"><span style="width:${Math.min(100, full.pct)}%"></span></div>
+      <div class="fin-axis" aria-hidden="true"><span>${fmtCAD(0)}</span><span>${fmtCAD(full.budget / 2)}</span><span>${fmtCAD(full.budget)}</span></div>
       <div class="fin-trust"><span>${esc(L("retainerTrust"))}</span><strong class="green">${fmtCAD(full.trust)}</strong></div>
       <p class="hint">${esc(L("trustNote"))}</p>
     </div>
@@ -224,25 +234,26 @@ function renderFinView2(m) {
       ${logFormHTML()}
       ${sliceChipsHTML()}
       <div class="fin-ledger">${ledgerRowsHTML(viewEntries)}</div>
+      <p class="hint">${esc(L("billingLegend"))}</p>
       <p class="hint">${esc(L("finTotals"))}: ${fmtCAD(summarizeFinance(viewEntries, fin.budget, fin.trust).billed)} + ${fmtCAD(summarizeFinance(viewEntries, fin.budget, fin.trust).unbilled)} = ${fmtCAD(summarizeFinance(viewEntries, fin.budget, fin.trust).total)}.</p>
     </div>
     <div class="card"><h2>${esc(L("suggestedTitle"))}</h2>
       <p class="hint">${esc(L("suggestedNote"))}</p>
-      ${pending.length ? `<div class="row-actions"><button class="primary-btn" id="sg-approve-all">${esc(L("approveAll"))} (${pending.length})</button></div>` : ""}
+      ${pending.length ? `<div class="row-actions"><button class="primary-btn" id="sg-approve-all">${esc(L("approveAll"))} (${pending.length})</button>${lawyerOnlyTag()}</div>` : ""}
       ${pending.map((sg) => {
-        const dup = fin.entries.some((e) => e.date === sg.date && e.item.toLowerCase() === sg.item.toLowerCase());
+        const dup = isPossibleDuplicate(fin.entries, sg);
         return `<div class="sg-card" data-sg="${sg.id}">
           <div class="sg-head"><span class="tag">${esc(sg.sourceType)}</span><strong>${esc(sg.item)}</strong></div>
           <div class="meta">${esc(L("suggestedFrom"))}: ${esc(sg.sourceLabel)} · ${esc(sg.date)} · ${esc(sg.category)}</div>
           ${dup ? `<div class="fin-alert amber">⚠ ${esc(L("possibleDuplicate"))}</div>` : ""}
           <div class="row-actions">
             <label>${esc(L("hours"))} <input type="number" class="sg-hours" value="${sg.hours}" min="0.1" step="0.1" style="width:80px"></label>
-            <button class="primary-btn sg-approve">${esc(L("approve"))}</button>
+            <button class="primary-btn sg-approve">${esc(L("approve"))}</button>${lawyerOnlyTag()}
             <button class="ghost-btn sg-reject">${esc(L("reject"))}</button>
           </div>
         </div>`;
       }).join("") || `<p class="hint">—</p>`}
-      ${decided.map((sg) => `<div class="meta">• ${esc(sg.item)} — ${esc(sg.status === "approved" ? L("approve") : L("reject"))}d${sg.note ? ` (${esc(sg.note)})` : ""}</div>`).join("")}
+      ${decided.map((sg) => `<div class="meta">• ${esc(sg.item)} — ${esc(sg.status === "approved" ? L("approved") : L("rejected"))}${sg.note ? ` (${esc(sg.note)})` : ""}</div>`).join("")}
     </div>`;
   wireFinTabs(m);
   wireSliceChips(m);
@@ -250,9 +261,15 @@ function renderFinView2(m) {
   const approveOne = (id) => {
     const sg = fin.suggested.find((x) => x.id === id);
     if (!sg || sg.status !== "pending") return;
+    // Approving a suggestion makes time billable — lawyer-only. Nothing
+    // is billable until a lawyer approves it.
+    if (blockIfLawyerOnly("approveSuggestion", `approve suggested time “${sg.item}” as billable`)) return;
     const card = host.querySelector(`[data-sg="${id}"]`);
     const hours = parseFloat(card.querySelector(".sg-hours").value) || sg.hours;
-    fin.entries.push({ id: `te-${Date.now()}`, date: sg.date, item: sg.item, category: sg.category, hours, status: "Billable", owner: S.currentUserId, billing: "Unbilled", source: sg.sourceType });
+    // An approved suggestion is billable time that is now invoiced — the
+    // same rule as the log form: Billable → billing "Invoiced" (outstanding),
+    // never Unbilled.
+    fin.entries.push({ id: `te-${Date.now()}`, date: sg.date, item: sg.item, category: sg.category, hours, status: "Billable", owner: S.currentUserId, billing: "Invoiced", source: sg.sourceType });
     sg.status = "approved";
     save();
     log(`Approved suggested time for ${m.name}: ${sg.item} — ${hours} h`, m.id);
@@ -269,7 +286,7 @@ function renderFinView2(m) {
     toast(L("suggestionRejected"));
   }));
   const allBtn = $("sg-approve-all");
-  if (allBtn) allBtn.onclick = () => { pending.map((sg) => sg.id).forEach(approveOne); };
+  if (allBtn) allBtn.onclick = () => { if (blockIfLawyerOnly("approveSuggestion", "approve all suggested time as billable")) return; pending.map((sg) => sg.id).forEach(approveOne); };
 }
 
 // ---- View 3: Work analytics ----
@@ -290,15 +307,15 @@ function renderFinView3(m) {
       <h3>${esc(L("workBreakdown"))} — ${esc(L("amount"))}</h3>
       ${hBarRowsHTML(CATEGORIES.map((c) => ({ label: c, value: view.byCat[c].dollars, valueLabel: fmtCAD(view.byCat[c].dollars) })))}
       <h3>${esc(L("splitBillable"))}</h3>
-      <div class="fin-break-row"><span class="fin-break-name">${esc(L("statusBillable"))}</span><span>${fmtHours(billH)} · ${fmtCAD(view.billed)}</span><span class="fin-break-bar"><span style="width:${Math.round((billH / splitMax) * 100)}%"></span></span></div>
-      <div class="fin-break-row"><span class="fin-break-name">${esc(L("statusUnbilled"))}</span><span>${fmtHours(unbH)} · ${fmtCAD(view.unbilled)}</span><span class="fin-break-bar"><span style="width:${Math.round((unbH / splitMax) * 100)}%"></span></span></div>
+      <div class="fin-break-row"><span class="fin-break-name">${esc(L("billedLabel"))}</span><span>${fmtHours(billH)} · ${fmtCAD(view.billed)}</span><span class="fin-break-bar"><span style="width:${Math.round((billH / splitMax) * 100)}%"></span></span></div>
+      <div class="fin-break-row"><span class="fin-break-name">${esc(L("notYetBilled"))}</span><span>${fmtHours(unbH)} · ${fmtCAD(view.unbilled)}</span><span class="fin-break-bar"><span style="width:${Math.round((unbH / splitMax) * 100)}%"></span></span></div>
       <div class="fin-break-row"><span class="fin-break-name">${esc(L("statusNonBillable"))}</span><span>${fmtHours(nonH)} · ${fmtCAD(0)}</span><span class="fin-break-bar"><span style="width:${Math.round((nonH / splitMax) * 100)}%"></span></span></div>
       <p class="hint">${esc(L("utilization"))}: ${view.hours + view.nonBillHours > 0 ? Math.round((view.billedHours / (view.hours + view.nonBillHours)) * 100) : 0}%</p>
     </div>
     <div class="card"><h2>${esc(L("profitability"))}</h2>
       <div class="fin-stats">
         <div class="fin-stat"><span>${esc(L("collectedRevenue"))}</span><strong>${fmtCAD(full.collected)}</strong></div>
-        <div class="fin-stat"><span>${esc(L("invoiced"))}</span><strong>${fmtCAD(full.invoiced)}</strong></div>
+        <div class="fin-stat"><span>${esc(L("invoicedOutstanding"))}</span><strong>${fmtCAD(full.invoiced)}</strong></div>
         <div class="fin-stat"><span>${esc(L("internalCost"))}</span><strong>${fmtCAD(full.internalCost)}</strong></div>
         <div class="fin-stat"><span>${esc(L("profitCollectedBasis"))}</span><strong class="${full.profit >= 0 ? "green" : ""}">${fmtCAD(full.profit)} (${full.margin}%)</strong></div>
       </div>
@@ -340,7 +357,7 @@ function renderFinView4(m) {
       ${rp ? `
         <p>${fmtCAD(rp.amount)} — ${esc(rp.note)} · ${esc(rp.createdAt)} · ${esc(user(rp.createdBy).name)}</p>
         <p class="hint">${rp.status === "approved" ? esc(L("replenishApproved")) : esc(L("replenishPending"))}</p>
-        ${rp.status === "draft" ? `<button class="primary-btn" id="rp-approve">${esc(L("replenishApprove"))}</button>` : `<span class="tag verified">✓ ${esc(L("approve"))}d</span>`}
+        ${rp.status === "draft" ? `<button class="primary-btn" id="rp-approve">${esc(L("replenishApprove"))}</button>${lawyerOnlyTag()}` : `<span class="tag verified">✓ ${esc(L("approved"))}</span>`}
       ` : `<p class="hint">${esc(L("replenishPending"))}</p><button class="primary-btn" id="rp-create">${esc(L("replenishCreate"))}</button>`}
     </div>`;
   wireFinTabs(m);
@@ -353,6 +370,9 @@ function renderFinView4(m) {
   };
   const approveBtn = $("rp-approve");
   if (approveBtn) approveBtn.onclick = () => {
+    // A replenishment request needs lawyer approval — the clerk can draft
+    // one but cannot approve it.
+    if (blockIfLawyerOnly("approveReplenishment", `approve replenishment request for ${m.name} (${fmtCAD(fin.retainer.replenishment.amount)})`)) return;
     fin.retainer.replenishment.status = "approved";
     save();
     log(`Lawyer approved replenishment request for ${m.name}: ${fmtCAD(fin.retainer.replenishment.amount)}`, m.id);
@@ -389,7 +409,7 @@ function renderFirmBI(host, highlightMatterId) {
       <h3>${esc(L("biByArea"))}</h3>
       ${Object.keys(bi.byArea).length ? hBarRowsHTML(Object.entries(bi.byArea).map(([k, v]) => ({ label: k, value: v.dollars, valueLabel: fmtCAD(v.dollars) }))) : `<p class="hint">${esc(L("biNoData"))}</p>`}
       <h3>${esc(L("biPerMatter"))}</h3>
-      <div class="fin-ledger">${bi.rows.map((r) => `<div class="fin-ledger-row bi-row ${highlightMatterId === r.matter.id ? "highlight" : ""}"><span class="fin-ledger-item"><strong>${esc(r.matter.name)}</strong> <span class="hint">· ${esc(r.matter.number)}</span></span><span class="fin-ledger-hours">${fmtCAD(r.billed)} · ${fmtCAD(r.collected)} ${esc(L("paid"))}</span><span>${esc(L("finBudgetRemainingShort"))} ${fmtCAD(r.remaining)} (${r.pct}%)</span></div>`).join("") || `<p class="hint">${esc(L("biNoData"))}</p>`}
+      <div class="fin-ledger">${bi.rows.map((r) => `<div class="fin-ledger-row bi-row ${highlightMatterId === r.matter.id ? "highlight" : ""}"><span class="fin-ledger-item"><strong>${esc(r.matter.name)}</strong> <span class="hint">· ${esc(r.matter.number)}</span></span><span class="fin-ledger-hours">${fmtCAD(r.billed)} · ${fmtCAD(r.collected)} ${esc(L("paid"))}</span><span>${esc(L("finBudgetRemainingShort"))} ${fmtCAD(r.remaining)} (${r.pct}% ${esc(L("finUsed"))})</span></div>`).join("") || `<p class="hint">${esc(L("biNoData"))}</p>`}
       </div>
     </div>`;
   const rerender = () => { renderFinancials(matter(currentMatterId) || S.matters[0]); renderReports(); };

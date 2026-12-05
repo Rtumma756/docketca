@@ -117,11 +117,29 @@ export const HOLIDAYS = {
   },
 };
 
-export function isHoliday(date, jur) {
+export const HOLIDAY_NAMES_FR = {
+  "New Year's Day": "Jour de l'An", "Family Day": "Jour de la famille",
+  "Family Day (BC)": "Jour de la famille (C.-B.)", "Good Friday": "Vendredi saint",
+  "Easter Monday (court)": "Lundi de Pâques (tribunal)", "Victoria Day": "Fête de la Reine",
+  "Canada Day": "Fête du Canada", "Civic Holiday": "Congé civique",
+  "BC Day": "Fête de la Colombie-Britannique", "Heritage Day": "Jour du patrimoine",
+  "Labour Day": "Fête du travail",
+  "National Day for Truth and Reconciliation": "Journée nationale de la vérité et de la réconciliation",
+  "Thanksgiving": "Action de grâce", "Remembrance Day": "Jour du Souvenir",
+  "Christmas Day": "Jour de Noël", "Christmas Day (observed)": "Jour de Noël (observé)",
+  "Boxing Day (observed)": "Lendemain de Noël (observé)",
+  "Saturday": "samedi", "Sunday": "dimanche",
+};
+
+export function isHoliday(date, jur, lang = "en") {
   const dow = date.getDay();
-  if (dow === 0 || dow === 6) return { holiday: true, name: dow === 0 ? "Sunday" : "Saturday" };
+  if (dow === 0 || dow === 6) {
+    const name = dow === 0 ? "Sunday" : "Saturday";
+    return { holiday: true, name: lang === "fr" ? HOLIDAY_NAMES_FR[name] : name };
+  }
   const name = (HOLIDAYS[jur] || {})[iso(date)];
-  return name ? { holiday: true, name } : { holiday: false };
+  if (!name) return { holiday: false };
+  return { holiday: true, name: lang === "fr" ? (HOLIDAY_NAMES_FR[name] || name) : name };
 }
 
 export function nextNonHoliday(date, jur) {
@@ -143,7 +161,7 @@ export function computeDeadline(triggerDate, days, jur, serviceTime = null, lang
   let start = new Date(triggerDate);
   const svc = serviceTime || "12:00";
   const [hh, mm] = svc.split(":").map(Number);
-  const svcHoliday = isHoliday(start, jur);
+  const svcHoliday = isHoliday(start, jur, lang);
   if (hh > 16 || (hh === 16 && mm > 0) || svcHoliday.holiday) {
     const reason = svcHoliday.holiday
       ? (lang === "fr" ? `signification un jour férié (${svcHoliday.name})` : `service on a holiday (${svcHoliday.name})`)
@@ -176,13 +194,13 @@ export function computeDeadline(triggerDate, days, jur, serviceTime = null, lang
   let last = null;
   while (counted < days) {
     cursor = addCalDays(cursor, 1);
-    const h = isHoliday(cursor, jur);
+    const h = isHoliday(cursor, jur, lang);
     if (short && h.holiday) { skipped.push({ date: iso(cursor), name: h.name }); continue; }
     counted++;
     last = new Date(cursor);
   }
   if (!short) {
-    const h = isHoliday(last, jur);
+    const h = isHoliday(last, jur, lang);
     if (h.holiday) {
       steps.push(lang === "fr"
         ? `Le dernier jour (${fmtDateShort(last, "fr")}) est un jour férié (${h.name}) — reporté au prochain jour non férié.`
@@ -223,7 +241,7 @@ export function computeDaysBefore(anchorDate, days, jur, lang = "en") {
   let last = null;
   while (counted < days) {
     cursor = addCalDays(cursor, -1);
-    const h = isHoliday(cursor, jur);
+    const h = isHoliday(cursor, jur, lang);
     if (short && h.holiday) { skipped.push({ date: iso(cursor), name: h.name }); continue; }
     counted++;
     last = new Date(cursor);
@@ -249,7 +267,7 @@ export function computeLimitation(discoveryDate, years, jur, lang = "en") {
     ? `Délai de prescription de base de ${years} ans à compter de la découverte (${fmtDateShort(d, "fr")}).`
     : `Basic ${years}-year limitation period from discovery (${fmtDateShort(d)}).`];
   let last = target;
-  const h = isHoliday(last, jur);
+  const h = isHoliday(last, jur, lang);
   if (h.holiday) {
     steps.push(lang === "fr"
       ? `Le dernier jour est un jour férié (${h.name}) — reporté au prochain jour non férié.`
@@ -356,4 +374,72 @@ export function buildLimitation(jurId, discoveryISO, lang = "en") {
     critical: true, firmRule: false, dependsOn: "discovery", source: "limitation",
     triggerEvent: "Discovery",
   };
+}
+
+// Cascade preview rows (pure): one row per rule line, no duplicates.
+// Confirming a chart twice created a second deadline for the same line;
+// the canonical row is the deadline matching a recomputation from the
+// CURRENT trigger, otherwise the latest-created one. The other generation
+// is superseded (removed on confirm). Trigger-dependent lines carry source
+// "trigger" in seeded data — both "chart" and "trigger" sources are
+// chart-derived and included, so the defence line is never silently
+// dropped from the preview.
+export function cascadeRows(deadlines, matterId, currentTrigger, newTrigger, jur, lang = "en") {
+  const fresh = buildChart(jur, newTrigger, new Set(), lang);
+  const current = buildChart(jur, currentTrigger, new Set(), lang);
+  const currentByLine = new Map(current.map((c) => [c.lineId, c.dateISO]));
+  const byLine = new Map();
+  const superseded = [];
+  for (const d of deadlines.filter((x) => x.matterId === matterId && (x.source === "chart" || x.source === "trigger") && x.status !== "Done")) {
+    const isCurrent = currentByLine.get(d.lineId) === d.dateISO;
+    const existing = byLine.get(d.lineId);
+    if (!existing) byLine.set(d.lineId, { ...d, isCurrent });
+    else if (isCurrent && !existing.isCurrent) { superseded.push(existing.id); byLine.set(d.lineId, { ...d, isCurrent }); }
+    else if (!isCurrent && !existing.isCurrent) { superseded.push(existing.id); byLine.set(d.lineId, { ...d, isCurrent }); }
+    else superseded.push(d.id);
+  }
+  const rows = [...byLine.values()].map((old) => {
+    const nw = fresh.find((f) => f.lineId === old.lineId);
+    return { id: old.id, name: old.name, nameFr: old.nameFr, oldDateISO: old.dateISO, newDateISO: nw ? nw.dateISO : old.dateISO, newItem: nw };
+  }).filter((r) => r.oldDateISO !== r.newDateISO);
+  return { rows, superseded };
+}
+
+// Drag preview (pure): when a deadline is dragged to a new date on the
+// calendar, its dependents are recomputed the same way the cascade does —
+// a dependent line keeps its rule distance from its parent, never its old
+// absolute date. Returns the moved deadline plus every dependent whose
+// date changes; an empty `affected` means nothing else moves. The drag
+// itself never applies anything: the caller shows this preview and applies
+// only after the user confirms.
+export function previewDragMove(deadlines, movedId, newDateISO, jur) {
+  const moved = deadlines.find((d) => d.id === movedId);
+  if (!moved) return null;
+  const rs = RULE_SETS[jur];
+  const newDate = parseISO(newDateISO);
+  const byId = {};
+  for (const d of deadlines) byId[d.lineId] = d;
+  const dates = {};
+  dates[moved.lineId] = newDate;
+  const affected = [{ id: moved.id, lineId: moved.lineId, name: moved.name, nameFr: moved.nameFr, oldDateISO: moved.dateISO, newDateISO, moved: true, steps: null, holidaysSkipped: [] }];
+  // BFS over dependents so a chain (defence → reply → affidavit) follows
+  // the drag in order; dependents recomputed from the dragged date, never
+  // from their old dates.
+  const queue = [moved.lineId];
+  while (queue.length) {
+    const parentId = queue.shift();
+    for (const line of rs.lines) {
+      if (line.dependsOn !== parentId || dates[line.id]) continue;
+      const base = dates[parentId];
+      if (!base) continue;
+      const r = computeDeadline(base, line.days, jur, null, "en");
+      dates[line.id] = r.date;
+      const dl = byId[line.id];
+      if (dl && iso(r.date) !== dl.dateISO) {
+        affected.push({ id: dl.id, lineId: line.id, name: dl.name, nameFr: dl.nameFr, oldDateISO: dl.dateISO, newDateISO: iso(r.date), moved: false, steps: r.steps, holidaysSkipped: r.holidaysSkipped });
+      }
+      queue.push(line.id);
+    }
+  }
+  return { movedId, newDateISO, affected };
 }

@@ -4,11 +4,13 @@ import fs from "node:fs";
 import { execSync } from "node:child_process";
 import {
   computeDeadline, computeDaysBefore, computeLimitation, buildChart,
-  buildLimitation, RULE_SETS, iso, parseISO,
+  buildLimitation, RULE_SETS, iso, parseISO, cascadeRows, previewDragMove,
+  isHoliday,
 } from "../rules.js";
 import { STRINGS } from "../i18n.js";
 import { buildSeed } from "../seed.js";
-import { summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway, retainerSummary, summarizeBI, RATES, entryDollars } from "../finance.js";
+import { summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway, retainerSummary, summarizeBI, RATES, entryDollars, isPossibleDuplicate } from "../finance.js";
+import { canDo, LAWYER_ONLY_ACTIONS, roleLabelKey } from "../permissions.js";
 
 let pass = 0, fail = 0;
 function check(name, cond, extra = "") {
@@ -101,10 +103,20 @@ for (const jur of ["BC", "AB", "FC"]) {
   const order = s.orders[0];
   const hearing = order.proposed.find((p) => p.id === "prop-hearing");
   const factum = order.proposed.find((p) => p.id === "prop-factum");
+  const respFactum = order.proposed.find((p) => p.id === "prop-resp-factum");
   const costs = order.proposed.find((p) => p.id === "prop-costs");
+  const draftOrders = order.proposed.find((p) => p.id === "prop-draft-orders");
   check("sample order hearing date is in the order text", order.text.includes(hearing.dateISO));
   check("factum date = engine 7d-before-hearing", factum.dateISO === iso(computeDaysBefore(parseISO(hearing.dateISO), 7, "ON").date), `got ${factum.dateISO}`);
   check("costs date = engine 10d-after-hearing", costs.dateISO === iso(computeDeadline(parseISO(hearing.dateISO), 10, "ON").date), `got ${costs.dateISO}`);
+  // All five numbered sentences produce a date card (sentences 3 and 5
+  // used to have markers but no card). Dates are engine dates, not naive
+  // calendar math: 4 days before a Thu hearing skips the weekend
+  // (Dec 11, not Dec 13); 5 days after skips it too (Dec 24, not Dec 22).
+  check("sample order has all 5 proposals (sourceNum 1-5)", order.proposed.length === 5 && [1, 2, 3, 4, 5].every((n) => order.proposed.some((p) => p.sourceNum === n)), `got ${order.proposed.map((p) => p.sourceNum).join(",")}`);
+  check("responding factum date = engine 4d-before-hearing", respFactum.dateISO === iso(computeDaysBefore(parseISO(hearing.dateISO), 4, "ON").date), `got ${respFactum.dateISO}`);
+  check("draft orders date = engine 5d-after-hearing", draftOrders.dateISO === iso(computeDeadline(parseISO(hearing.dateISO), 5, "ON").date), `got ${draftOrders.dateISO}`);
+  check("responding factum + draft orders are calculated (low confidence, unchecked)", respFactum.calculated === true && respFactum.checked === false && draftOrders.calculated === true && draftOrders.checked === false);
   check("low-confidence factum starts unchecked", factum.checked === false && factum.confidence === "low");
   check("seeded rule change has an affected deadline with old != new", s.ruleChanges[0].affected.length === 1 && s.ruleChanges[0].affected[0].oldDateISO !== s.ruleChanges[0].affected[0].newDateISO);
 }
@@ -130,7 +142,7 @@ for (const jur of ["BC", "AB", "FC"]) {
 // ---- 14. HTML structure: stepper, views, why panel, review linkage ----
 {
   const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf-8");
-  for (const id of ["stepper", "view-today", "view-add", "view-review", "view-chart", "view-matters", "view-calendar", "view-reports", "view-settings", "view-rulechange", "view-import", "why-panel", "snooze-sheet", "cascade-modal", "cmdk", "undo-bar", "setup-modal", "bottom-nav"]) {
+  for (const id of ["stepper", "view-today", "view-add", "view-review", "view-chart", "view-matters", "view-calendar", "view-reports", "view-settings", "view-rulechange", "view-import", "why-panel", "snooze-sheet", "cascade-modal", "cmdk", "undo-bar", "setup-modal", "bottom-nav", "matter-modal"]) {
     check(`HTML has #${id}`, html.includes(`id="${id}"`));
   }
   check("review screen has source-number markers", html.includes("review-cards") && html.includes("order-text"));
@@ -152,7 +164,11 @@ for (const jur of ["BC", "AB", "FC"]) {
     check(`${m.number}: billed + unbilled = total`, sum.billed + sum.unbilled === sum.total, `${sum.billed}+${sum.unbilled}!=${sum.total}`);
     check(`${m.number}: budget - billed = remaining`, fin.budget - sum.billed === sum.remaining);
     check(`${m.number}: category dollars sum to total`, Object.values(sum.byCat).reduce((a, c) => a + c.dollars, 0) === sum.total);
-    check(`${m.number}: category hours = recorded + non-billable hours`, Math.abs(Object.values(sum.byCat).reduce((a, c) => a + c.hours, 0) - (sum.hours + sum.nonBillHours)) < 1e-9);
+    // The breakdown's hours are billable work only (billed + unbilled) and
+    // must sum to the recorded-hours stat; non-billable hours are tracked
+    // separately per category and never inflate the breakdown.
+    check(`${m.number}: category hours sum to recorded hours`, Math.abs(Object.values(sum.byCat).reduce((a, c) => a + c.hours, 0) - sum.hours) < 1e-9);
+    check(`${m.number}: category non-billable hours sum to non-billable hours`, Math.abs(Object.values(sum.byCat).reduce((a, c) => a + (c.nonBillHours || 0), 0) - sum.nonBillHours) < 1e-9);
     check(`${m.number}: trust is separate (not in budget math)`, sum.trust === fin.trust && sum.total + sum.trust !== sum.budget);
   }
   const chen = summarizeFinance(s.finance["m-chen"].entries, 15000, 4800);
@@ -164,6 +180,8 @@ for (const jur of ["BC", "AB", "FC"]) {
   check("Chen: non-billable 1.0 h excluded from hours", chen.nonBillHours === 1.0, `got ${chen.nonBillHours}`);
   check("Chen: Research 12.5 h = $3,750", chen.byCat["Research"].hours === 12.5 && chen.byCat["Research"].dollars === 3750);
   check("Chen: Drafting 10 h = $4,000", chen.byCat["Drafting"].hours === 10 && chen.byCat["Drafting"].dollars === 4000);
+  check("Chen: Admin 5 h (1 h non-billable excluded, tracked separately)", chen.byCat["Admin"].hours === 5 && chen.byCat["Admin"].nonBillHours === 1);
+  check("Chen: time-breakdown hours sum to the 42.5 h stat", Object.values(chen.byCat).reduce((a, c) => a + c.hours, 0) === 42.5);
   check("entryDollars: non-billable is $0", entryDollars({ category: "Admin", hours: 1, status: "Non-billable" }) === 0);
   check("entryDollars: Research 2 h = $600", entryDollars({ category: "Research", hours: 2, status: "Billable" }) === 600);
 }
@@ -224,8 +242,102 @@ for (const jur of ["BC", "AB", "FC"]) {
   check("Patel has 1 pending suggestion", patel.suggested.filter((x) => x.status === "pending").length === 1);
   check("Adeyemi has no suggestions", ade.suggested.length === 0);
 }
+// ---- 19. Fix round (Dec 5 UAT): reconciliation, cascade, drag, duplicates ----
+{
+  // (a) Cascade: a double-confirmed chart used to list both generations.
+  const s = buildSeed();
+  const chen = s.matters[0];
+  // Simulate the second confirmation: a second on-defence deadline for the
+  // same line, from a later trigger (Dec 5), plus its dependents.
+  const dup = { ...s.deadlines.find((d) => d.matterId === "m-chen" && d.lineId === "on-defence"), id: "dl-dup", dateISO: "2026-12-29" };
+  const dupReply = { ...s.deadlines.find((d) => d.matterId === "m-chen" && d.lineId === "on-reply"), id: "dl-dup2", dateISO: "2027-01-08" };
+  const withDup = [...s.deadlines, dup, dupReply];
+  const cur = { date: chen.triggerDate, time: chen.triggerTime, event: chen.triggerEvent };
+  const { rows, superseded } = cascadeRows(withDup, "m-chen", cur, { date: "2026-12-15", time: chen.triggerTime, event: chen.triggerEvent }, "ON", "en");
+  const names = rows.map((r) => r.name);
+  check("cascade: one row per rule line (no duplicate names)", new Set(names).size === names.length, names.join(" | "));
+  check("cascade: duplicate generation is superseded", superseded.includes("dl-dup") && superseded.includes("dl-dup2"), superseded.join(","));
+  check("cascade: trigger-dependent defence line IS included", rows.some((r) => r.name.includes("statement of defence")));
+  check("cascade: a later trigger never moves a date earlier", rows.every((r) => r.newDateISO >= r.oldDateISO), rows.map((r) => `${r.oldDateISO}->${r.newDateISO}`).join(", "));
+  // Clean seed: the same cascade has exactly the 4 chart lines, all later.
+  const clean = cascadeRows(s.deadlines, "m-chen", cur, { date: "2026-12-15", time: chen.triggerTime, event: chen.triggerEvent }, "ON", "en");
+  check("cascade: clean seed gives 4 rows", clean.rows.length === 4, `got ${clean.rows.length}`);
+  check("cascade: clean seed has no superseded rows", clean.superseded.length === 0);
+  // (b) Drag preview: dependents recompute from the dragged date, never earlier.
+  const dragged = previewDragMove(s.deadlines, s.deadlines.find((d) => d.matterId === "m-chen" && d.lineId === "on-defence").id, "2026-12-14", "ON");
+  check("drag preview: moved + dependents listed", dragged.affected.length >= 3, `got ${dragged.affected.length}`);
+  check("drag preview: dependents move later, never earlier", dragged.affected.every((r) => r.newDateISO >= r.oldDateISO), dragged.affected.map((r) => `${r.oldDateISO}->${r.newDateISO}`).join(", "));
+  check("drag preview: dependent steps recomputed (not stale)", dragged.affected.filter((r) => !r.moved).every((r) => r.steps && r.steps.length >= 2));
+  // (c) Duplicate matcher: the near-duplicate suggestion is flagged, the
+  // distinct one is not.
+  const chenFin = s.finance["m-chen"];
+  const sg1 = chenFin.suggested.find((x) => x.id === "sg-1");
+  const sg2 = chenFin.suggested.find((x) => x.id === "sg-2");
+  check("duplicate matcher flags sg-1 (Client email review vs logged Client email)", isPossibleDuplicate(chenFin.entries, sg1) === true);
+  check("duplicate matcher does not flag sg-2 (distinct work)", isPossibleDuplicate(chenFin.entries, sg2) === false);
+  check("duplicate matcher flags an exact same-date + same-item entry", isPossibleDuplicate(chenFin.entries, { date: chenFin.entries[0].date, item: chenFin.entries[0].item, category: chenFin.entries[0].category }) === true);
+  // (d) UAT-artifact arithmetic, pinned: a +$350 Billable-but-uninvoiced
+  // entry raises the weekly average to $2,183 while billed/remaining stay
+  // $11,500/$3,500 — that is exactly the two numbers the UAT saw in two
+  // views, i.e. state drift between observations, not two formulas.
+  const polluted = [...chenFin.entries, { id: "te-p", date: chenFin.entries[0].date, item: "UAT test entry", category: "Research", hours: 350 / 300, status: "Billable", billing: "Unbilled", owner: "u-patel" }];
+  const avgPolluted = avgWeeklyFees(polluted);
+  const sumPolluted = summarizeFinance(polluted, 15000, 4800);
+  check("artifact: polluted weekly avg is $2,183", Math.round(avgPolluted) === 2183, `got ${avgPolluted}`);
+  check("artifact: polluted billed/remaining unchanged ($11,500/$3,500)", sumPolluted.billed === 11500 && sumPolluted.remaining === 3500);
+  check("artifact: 3500/2183 = 1.6 wks (the UAT's second forecast)", Math.round((3500 / avgPolluted) * 10) / 10 === 1.6);
+  // (e) FR holiday names: the engine localizes skipped-holiday names.
+  check("FR isHoliday: Christmas Day -> Jour de Noël", isHoliday(parseISO("2026-12-25"), "ON", "fr").name === "Jour de Noël", isHoliday(parseISO("2026-12-25"), "ON", "fr").name);
+  check("FR isHoliday: Saturday -> samedi", isHoliday(parseISO("2026-12-19"), "ON", "fr").name === "samedi");
+  const frSteps = computeDeadline(parseISO("2026-12-21"), 5, "ON", null, "fr");
+  check("FR counting steps have no English holiday names", !/Christmas|Saturday|Sunday/.test(frSteps.steps.join(" ")), frSteps.steps.join(" | "));
+  // (f) Alert + matter form: no fixed-threshold label left in fin.js, and
+  // the matter form exists in app.js.
+  const finSrc = fs.readFileSync(new URL("../fin.js", import.meta.url), "utf-8");
+  check("alert uses the actual pct, not a fixed 75%/90% label", finSrc.includes("Budget ${full.pct}%") && !finSrc.includes('L("budgetAlert75")') && !finSrc.includes('L("budgetAlert90")'));
+  const appSrc = fs.readFileSync(new URL("../app.js", import.meta.url), "utf-8");
+  check("Add matter opens a real matter form (openMatterForm/saveMatterForm)", appSrc.includes("function openMatterForm") && appSrc.includes("function saveMatterForm"));
+  check("drag no longer logs a false preview claim", !appSrc.includes("recalculation preview shown"));
+  check("drag shows a preview before applying (pendingDrag)", appSrc.includes("pendingDrag") && appSrc.includes("function confirmDrag"));
+}
+// ---- 20. Law Clerk profile: permission matrix + seed ----
+{
+  const s = buildSeed();
+  const clerk = s.users.find((u) => u.role === "Law Clerk");
+  check("seed has a Law Clerk user (P. Nair, u-nair)", !!clerk && clerk.id === "u-nair" && clerk.name === "P. Nair", clerk ? `${clerk.id} ${clerk.name}` : "none");
+  check("seed has 5 users (clerk added, none replaced)", s.users.length === 5, `got ${s.users.length}`);
+  check("seed version is 2 (clean seed incl. clerk)", s.version === 2, `got ${s.version}`);
+  check("lawyer-only actions are exactly the four", LAWYER_ONLY_ACTIONS.length === 4 && ["approveReplenishment", "verifyCritical", "acceptRuleChange", "approveSuggestion"].every((a) => LAWYER_ONLY_ACTIONS.includes(a)), LAWYER_ONLY_ACTIONS.join(","));
+  // Clerk CAN do docketing work.
+  for (const a of ["addDeadline", "confirmChart", "confirmReview", "markDone", "snooze", "logTime", "viewWhy", "viewFinancials", "rejectSuggestion", "draftReplenishment"]) {
+    check(`clerk CAN ${a}`, canDo("Law Clerk", a) === true);
+  }
+  // Clerk CANNOT do lawyer-only work.
+  for (const a of LAWYER_ONLY_ACTIONS) {
+    check(`clerk CANNOT ${a}`, canDo("Law Clerk", a) === false);
+  }
+  // Every other role keeps full access (the gate only restricts the clerk).
+  for (const role of ["Lawyer", "Associate", "Paralegal", "Admin"]) {
+    check(`${role} keeps full access`, [...LAWYER_ONLY_ACTIONS, "addDeadline", "markDone"].every((a) => canDo(role, a) === true));
+  }
+  // Role labels exist in both languages for all five seed roles.
+  for (const u of s.users) {
+    const k = roleLabelKey(u.role);
+    check(`role label for ${u.role} exists in EN + FR`, !!k && k in STRINGS.en && k in STRINGS.fr, String(k));
+  }
+  // The guards are wired in the app code (not just in the matrix).
+  const appSrc2 = fs.readFileSync(new URL("../app.js", import.meta.url), "utf-8");
+  const finSrc2 = fs.readFileSync(new URL("../fin.js", import.meta.url), "utf-8");
+  check("verify-critical guard wired in app.js", appSrc2.includes('blockIfLawyerOnly("verifyCritical"'));
+  check("rule-change accept guard wired in app.js", appSrc2.includes('blockIfLawyerOnly("acceptRuleChange"'));
+  check("suggestion approve guard wired in fin.js", finSrc2.includes('blockIfLawyerOnly("approveSuggestion"'));
+  check("replenishment approve guard wired in fin.js", finSrc2.includes('blockIfLawyerOnly("approveReplenishment"'));
+  check("block message names the lawyer profile", STRINGS.en.needsLawyer.includes("switch to the lawyer profile"));
+  const html2 = fs.readFileSync(new URL("../index.html", import.meta.url), "utf-8");
+  check("header has the profile switcher", html2.includes('id="profile-switcher"'));
+}
 // ---- 18. Syntax: all JS files parse ----
-for (const f of ["rules.js", "i18n.js", "seed.js", "finance.js", "app.js"]) {
+for (const f of ["rules.js", "i18n.js", "seed.js", "finance.js", "app.js", "fin.js", "permissions.js"]) {
   try { execSync(`node --check ${f}`, { cwd: new URL("..", import.meta.url).pathname, stdio: "pipe" }); check(`node --check ${f}`, true); }
   catch { check(`node --check ${f}`, false); }
 }

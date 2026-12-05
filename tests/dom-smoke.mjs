@@ -75,16 +75,19 @@ await page.click("#nav-today"); // ensure nav works
 await page.evaluate(() => document.querySelector('[data-step="2"]').click());
 await page.waitForTimeout(400);
 check("Review view active", await page.locator("#view-review.active").count() === 1);
-check("order text has highlighted sentences", await page.locator("#order-text mark").count() >= 2);
-check("review cards present", await page.locator(".review-card").count() === 3);
-check("low-confidence card is unchecked + amber", await page.locator(".review-card.low > .review-top input[type=checkbox]:not(:checked)").count() === 1);
-check("source sentence shown at top of each card", await page.locator(".review-card .src-line").count() === 3);
+check("order text has 5 highlighted sentences (one per numbered sentence)", await page.locator("#order-text mark").count() === 5);
+check("review cards present (all 5)", await page.locator(".review-card").count() === 5);
+check("low-confidence cards are unchecked + amber (3 calculated)", await page.locator(".review-card.low > .review-top input[type=checkbox]:not(:checked)").count() === 3);
+check("source sentence shown at top of each card", await page.locator(".review-card .src-line").count() === 5);
 // Confirm checked dates -> Today gains them.
 await page.click("#confirm-checked");
 await page.waitForTimeout(400);
 check("confirming review returns to Today", await page.locator("#view-today.active").count() === 1);
 
-// Add flow (W3): build a chart.
+// Add flow (W3): build a chart for an existing matter — re-confirming must
+// NOT duplicate the lines that already exist (Dec 5 UAT: cascade showed
+// both generations). Count Chen's deadlines before/after.
+const chenBefore = await page.evaluate(() => JSON.parse(localStorage.getItem("docketca-v2")).deadlines.filter((d) => d.matterId === "m-chen").length);
 await page.evaluate(() => document.querySelector('[data-step="1"]').click());
 await page.waitForTimeout(300);
 await page.fill("#f-date", "2026-01-05");
@@ -94,12 +97,38 @@ check("chart view shows lines", (await page.locator(".chart-line").count()) === 
 await page.click("#confirm-chart");
 await page.waitForTimeout(400);
 check("chart confirm returns to Today", await page.locator("#view-today.active").count() === 1);
+const chenAfter = await page.evaluate(() => JSON.parse(localStorage.getItem("docketca-v2")).deadlines.filter((d) => d.matterId === "m-chen").length);
+check("re-confirming an existing chart creates no duplicate deadlines", chenAfter === chenBefore, `${chenBefore} -> ${chenAfter}`);
 
-// FR toggle flips the UI.
+// Add matter (Dec 5 UAT): "Add matter" opens a REAL matter form, not the
+// Add deadline form — creating one adds a matter with a rule chart.
+await page.click("#nav-matters");
+await page.waitForTimeout(400);
+const mattersBefore = await page.locator(".matter-card").count();
+await page.click("#new-matter-btn");
+await page.waitForTimeout(300);
+check("Add matter opens the matter form modal", await page.locator("#matter-modal:not(.hidden)").count() === 1);
+await page.fill("#mf-name", "Smoke v. Test Holdings");
+await page.fill("#mf-client", "S. Moketest");
+await page.fill("#mf-number", "M-2026-0999");
+await page.click("#matter-save");
+await page.waitForTimeout(400);
+check("matter form creates the matter (list grows)", (await page.locator(".matter-card").count()) === mattersBefore + 1, `${mattersBefore} -> ${await page.locator(".matter-card").count()}`);
+const newMatterDeadlines = await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("docketca-v2")); const m = s.matters.find((x) => x.number === "M-2026-0999"); return m ? s.deadlines.filter((d) => d.matterId === m.id).length : -1; });
+check("new matter arrives with a rule chart (4 deadlines)", newMatterDeadlines === 4, `got ${newMatterDeadlines}`);
+
+// FR toggle flips the UI — including the strings that used to stay English.
 await page.click("#lang-toggle");
 await page.waitForTimeout(300);
 const frNav = await page.locator("#nav-today").innerText();
 check("FR toggle changes nav to Aujourd'hui", frNav.includes("Aujourd"), `got ${frNav}`);
+check("FR step samples translate", (await page.locator("#step2-sample").innerText()).includes("Chaque date montre"));
+check("FR step-3 art chip translates", (await page.locator(".step-card[data-step='3'] .art-chip").innerText()).includes("Pour dans"));
+check("FR matter-back translates", (await page.locator("#matter-back").innerText()).includes("Dossiers"));
+await page.click("#nav-calendar");
+await page.waitForTimeout(300);
+check("FR calendar chips translate", (await page.locator("#view-calendar .chips .chip").first().innerText()) === "Mois");
+check("FR calendar sync badge translates", (await page.locator("#sync-badge-cal").innerText()).includes("Connecté"));
 await page.click("#lang-toggle");
 await page.waitForTimeout(200);
 
@@ -127,6 +156,8 @@ await page.waitForTimeout(400);
 await page.locator(".matter-card").first().click();
 await page.waitForTimeout(400);
 check("matter detail opens", await page.locator("#view-matter.active").count() === 1);
+const docketText = await page.locator("#matter-docket").innerText();
+check("client-update preview renders live EN + FR drafts", docketText.includes("Client update preview") && docketText.includes("Dear Mei Chen") && docketText.includes("Bonjour Mei Chen"));
 const finText = await page.locator("#fin-module").innerText();
 check("fin header present", finText.includes("Matter financial intelligence"));
 check("fin stat: budget $15,000", finText.includes("$15,000"));
@@ -140,7 +171,7 @@ check("fin chart has 5 labelled bars", (await page.locator(".fin-bar-col").count
 const barLabels = await page.locator(".fin-bar-label").allInnerTexts();
 check("every bar has a legible label", barLabels.length === 5 && barLabels.every((t) => t.trim().length > 0), barLabels.join("|"));
 check("five named fin views (no TBD placeholders)", (await page.locator("[data-finview]").count()) === 5 && (await page.locator("[data-finview]").nth(1).innerText()) === "Time ledger" && (await page.locator("[data-finview]").nth(4).innerText()) === "Firm-wide BI");
-check("budget 75% alert shows on Chen (77%)", finText.includes("75%"));
+check("budget alert shows the actual 77% consumed (not a fixed 75%)", finText.includes("Budget 77%"));
 check("forecast card shows runway", finText.includes("Retainer depletion forecast") && finText.includes("weeks of budget left"));
 // Slice-and-dice: Week filter changes the totals.
 await page.locator("#fin-period-chips .chip[data-period='Week']").click();
@@ -161,7 +192,8 @@ await page.locator("[data-finview='2']").click();
 await page.waitForTimeout(300);
 const ledgerText = await page.locator("#fin-module").innerText();
 check("logged time appears in the ledger", ledgerText.includes("Smoke test research"));
-check("ledger totals reconcile after log", ledgerText.includes("$11,500 + $2,950 = $14,450"));
+check("logged Billable time is Invoiced, not Unbilled (no UI path leaves it uninvoiced)", (await page.locator(".fin-ledger-row:has-text('Smoke test research')").innerText()).includes("Invoiced"));
+check("ledger totals reconcile after log", ledgerText.includes("$12,100 + $2,350 = $14,450"));
 check("ledger rows present", (await page.locator(".fin-ledger-row").count()) >= 10);
 check("ledger shows who + billing state", ledgerText.includes("J. Patel") && ledgerText.includes("Unbilled"));
 // Suggested entries: approve one -> lands in the ledger, totals move again.
@@ -192,14 +224,14 @@ check("trust separation note shown", v4.includes("never the accounting ledger of
 await page.locator("[data-finview='5']").click();
 await page.waitForTimeout(300);
 const v5 = await page.locator("#fin-module").innerText();
-check("BI collected $9,100 / outstanding $11,600 / unbilled $4,100 (after test log + approval)", v5.includes("$9,100") && v5.includes("$11,600") && v5.includes("$4,100"));
+check("BI collected $9,100 / outstanding $12,250 / unbilled $3,450 (after test log + approval — both billed, so outstanding)", v5.includes("$9,100") && v5.includes("$12,250") && v5.includes("$3,450"));
 check("BI utilization 86%", v5.includes("86%"));
 check("BI by-client chart has values", v5.includes("Mei Chen") && v5.includes("$14,500"));
 await page.locator("#bi-lawyer-chips .chip[data-bi-val='u-tremblay']").click();
 await page.waitForTimeout(300);
 const v5sliced = await page.locator("#fin-module").innerText();
 check("BI lawyer slice updates KPIs together", v5sliced.includes("$4,600"));
-check("BI slice keeps budget remaining full-ledger", v5sliced.includes("$3,500"));
+check("BI slice keeps budget remaining full-ledger (Chen $2,850 after the billed log + approval)", v5sliced.includes("$2,850"));
 
 // Reports screen carries the same firm-wide BI module.
 await page.click("#nav-reports");
@@ -207,6 +239,76 @@ await page.waitForTimeout(400);
 const reportsText = await page.locator("#view-reports").innerText();
 check("Reports BI section renders", reportsText.includes("Firm-wide business intelligence"));
 check("Reports BI shares the view-5 slice (Tremblay $4,600)", reportsText.includes("$4,600"));
+
+// ---- Law Clerk profile: switch, allowed flow, blocked actions, switch back ----
+// The switcher is in the header; the clerk is P. Nair (u-nair, Law Clerk).
+await page.selectOption("#profile-switcher", "u-nair");
+await page.waitForTimeout(300);
+check("profile switcher shows the clerk", (await page.locator("#profile-switcher").inputValue()) === "u-nair");
+check("profile switcher option names the clerk + role", (await page.locator("#profile-switcher option:checked").innerText()).includes("P. Nair") && (await page.locator("#profile-switcher option:checked").innerText()).includes("Law Clerk"));
+await page.click("#nav-settings");
+await page.waitForTimeout(300);
+check("Settings shows the clerk as current profile", (await page.locator("#settings-body").innerText()).includes("P. Nair") && (await page.locator("#settings-body").innerText()).includes("Law Clerk"));
+// Clerk-allowed flow: add a manual deadline, then mark it Done.
+const clerkDate = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+const smokeMatterId = await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("docketca-v2")); return s.matters.find((x) => x.number === "M-2026-0999").id; });
+await page.evaluate(() => document.querySelector('[data-step="1"]').click());
+await page.waitForTimeout(300);
+await page.click("#add-manual-btn");
+await page.waitForTimeout(200);
+await page.fill("#f-manual-name", "Clerk test deadline — file affidavit");
+await page.fill("#f-manual-date", clerkDate);
+await page.selectOption("#f-manual-matter", smokeMatterId);
+await page.click("#manual-save");
+await page.waitForTimeout(400);
+check("clerk can add a deadline (lands on Today)", await page.locator("#view-today.active").count() === 1 && (await page.locator("#view-today").innerText()).includes("Clerk test deadline"));
+const clerkRow = page.locator("#view-today .dl-row:has-text('Clerk test deadline')");
+await clerkRow.locator(".dl-done-btn").first().click();
+await page.waitForTimeout(300);
+check("clerk can mark a deadline Done", (await page.locator("#view-today").innerText()).includes("Clerk test deadline") && (await clerkRow.locator(".dl-check").getAttribute("aria-checked")) === "true");
+// Blocked 1: approve a replenishment (Adeyemi has a seeded draft) —
+// plain-words block, no data change, audit entry.
+await page.click("#nav-matters");
+await page.waitForTimeout(400);
+await page.locator(".matter-card:has-text('Adeyemi')").first().click();
+await page.waitForTimeout(400);
+await page.locator("[data-finview='4']").click();
+await page.waitForTimeout(300);
+check("replenishment draft present for Adeyemi", await page.locator("#rp-approve").count() === 1);
+await page.click("#rp-approve");
+await page.waitForTimeout(300);
+check("clerk approve-replenishment shows the plain-words block", (await page.locator("#toast").textContent()).includes("Needs a lawyer"));
+check("clerk approve-replenishment changes nothing (still a draft)", await page.locator("#rp-approve").count() === 1);
+const auditBlocked = await page.evaluate(() => JSON.parse(localStorage.getItem("docketca-v2")).activity.some((a) => a.what.includes("Blocked (Law Clerk)") && a.what.includes("replenishment")));
+check("blocked attempt is logged in the audit trail", auditBlocked === true);
+// Switch back to the Lawyer (Tremblay) — the same action now succeeds.
+await page.selectOption("#profile-switcher", "u-tremblay");
+await page.waitForTimeout(300);
+await page.click("#rp-approve");
+await page.waitForTimeout(300);
+check("lawyer approve-replenishment succeeds", await page.locator("#rp-approve").count() === 0 && (await page.locator("#fin-module").innerText()).includes("Approved"));
+// Blocked 2: approve an AI suggestion as billable (Chen, sg-2 still pending).
+await page.click("#nav-matters");
+await page.waitForTimeout(400);
+await page.locator(".matter-card").first().click();
+await page.waitForTimeout(400);
+await page.locator("[data-finview='2']").click();
+await page.waitForTimeout(300);
+await page.selectOption("#profile-switcher", "u-nair");
+await page.waitForTimeout(300);
+check("one suggestion still pending for the clerk to attempt", await page.locator(".sg-card").count() === 1);
+await page.locator(".sg-approve").first().click();
+await page.waitForTimeout(300);
+check("clerk approve-suggestion shows the plain-words block", (await page.locator("#toast").textContent()).includes("Needs a lawyer"));
+check("clerk approve-suggestion changes nothing (still pending)", await page.locator(".sg-card").count() === 1);
+await page.selectOption("#profile-switcher", "u-tremblay");
+await page.waitForTimeout(300);
+await page.locator(".sg-approve").first().click();
+await page.waitForTimeout(300);
+check("lawyer approve-suggestion succeeds (lands in ledger)", (await page.locator("#fin-module").innerText()).includes("Call with opposing counsel"));
+// Leave the app on the Lawyer profile.
+await page.selectOption("#profile-switcher", "u-tremblay");
+await page.waitForTimeout(200);
 
 // 390px: sweep the financial views too — no horizontal overflow anywhere.
 await page.click("#nav-matters");

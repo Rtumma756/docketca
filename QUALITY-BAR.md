@@ -99,22 +99,32 @@ untested live flow is unfinished work.
    unchecked / Discard; nothing added until confirmed.
 10. Chart review (W3): per-line toggles, dependency warning, firm-rule
     label, rule version banner, Why link per line, confirm writes deadlines.
-11. Cascade (W4): trigger move shows old/new preview; confirm recalculates
-    and logs; undo restores old dates and trigger.
+11. Cascade (W4): trigger move shows old/new preview — one row per rule
+    line, no duplicates (a double-confirmed chart used to list both
+    generations), trigger-dependent lines included, and a later trigger
+    never moves a dependent date earlier; confirm recalculates and logs;
+    undo restores old dates and trigger; a superseded duplicate generation
+    is removed on confirm (undo restores it).
 12. Rule change centre (W5): accept-all or review-each; unaccepted stay
     flagged "Rule changed, review needed".
 13. Import (W9): mapping preview + dry run + counts; imported dates marked
     "Imported, not recalculated".
 14. Sync (W10): Outlook connected / Google error seeded; Fix reconnects;
     Simulate failure re-breaks it; sync log visible.
-15. Client/billing: C1 client update preview EN/FR with approval gate
-    (simulated send, logged); C2 milestone notice on completion; B1 draft
-    time entry/disbursement prompts (nothing posts); B2 attach summary;
+15. Client/billing: C1 client update preview renders the live draft in
+    EN + FR (same text as the send dialog) with approval gate (simulated
+    send, logged); C2 milestone notice on completion; B1 draft time
+    entry/disbursement prompts (nothing posts); B2 attach summary;
     R1 audit export downloads a real CSV.
 16. Calendar: month/week/agenda, filters, sync badge, drag-to-reschedule
-    with history entry + undo.
+    shows a recalculation preview first (the dragged date plus every
+    dependent, recomputed from the new date) — nothing moves until the
+    user confirms; history entry + undo; month/week grids fit at 390px.
 17. Bilingual: full EN/FR UI toggle; reminder and client-report languages
-    switchable independently; FR is real translation (suite checks coverage).
+    switchable independently; FR is real translation (suite checks
+    coverage); counting steps recompute in the current language at render
+    time (chart, limitation, order, manual, imported, dragged) and
+    holiday names are localized — no English strings leak into FR.
 18. Command bar (Ctrl/Cmd+K) finds matters, deadlines and actions.
 19. Setup (W1): language/province/role/start choice + non-blocking
     checklist; first deadline under 3 minutes (UAT observation).
@@ -134,10 +144,11 @@ untested live flow is unfinished work.
     every figure; slice by category/owner/status/period.
 24. AI time-capture approval (view 2): suggested entries from email/call/
     meeting/document activity; nothing is billable until a lawyer approves
-    it; approval adds the entry (Billable, uninvoiced) and recomputes;
-    duplicate warning on same date + description; rejected suggestions stay
-    visible; personal activity excluded. Detection itself is a later
-    release — the data shape and approval workflow are what ship now.
+    it; approval adds the entry (Billable, invoiced — outstanding) and
+    recomputes; duplicate warning on same date + description, or same
+    kind of work; rejected suggestions stay visible; personal activity
+    excluded. Detection itself is a later release — the data shape and
+    approval workflow are what ship now.
 25. Work analytics (view 3): time-by-activity chart (value on every bar),
     work-value breakdown bars, billable vs non-billable split, utilization,
     top activities by value, and matter profitability — collected revenue,
@@ -157,42 +168,87 @@ untested live flow is unfinished work.
     says (remaining/pct always use the full-ledger billed figure).
 28. Billing-aware ledger: an entry counts as billed only when Billable AND
     Paid/Invoiced; Billable-but-uninvoiced time counts as unbilled work and
-    never shrinks budget remaining.
+    never shrinks budget remaining. There is no UI path that leaves logged
+    billable time uninvoiced: the log form and the suggestion approval both
+    create billing "Invoiced" (outstanding) for Billable work.
 29. Visual benchmark (rule 11) holds on every chart/table: values on bars,
     units labelled, full labels at 390px, no overflow on fin views 2–5 at
-    390px (smoke sweep).
+    390px (smoke sweep); every chart carries its scale — y-axis with units
+    on vertical bars, scale axis under horizontal bars, 0/half/max ticks
+    on the budget bar; deadline names wrap instead of truncating at 390px.
+30. Reconciliation (Dec 5 fix round): one shared derivation for every
+    figure — the budget alert shows the matter's actual % consumed (77%,
+    not a fixed 75%); the time-breakdown hours sum to the recorded-hours
+    stat (non-billable excluded, tracked separately per category); one
+    weekly average and one forecast everywhere (both views share the same
+    forecast card); "Budget left $X (N% used)" labels the % as used; the
+    "Invoiced — outstanding" stat is the invoiced-but-unpaid figure,
+    distinct from the "Billed" total; a billing legend under the ledger
+    states the three states in plain words.
+31. Sample order review (Dec 5 fix round): all 5 numbered sentences
+    produce a date card + highlight, with engine dates — responding
+    factum 4 days before the hearing (Dec 11, weekends skipped, not the
+    naive Dec 13) and draft orders 5 days after (Dec 24, not Dec 22).
+32. Law Clerk profile (Dec 5): P. Nair, Law Clerk, in the seed and
+    switchable in the header (current profile + role always visible);
+    the clerk does docketing work — add deadlines, confirm dates, mark
+    Done, snooze, log time, view Why panels and financials. Lawyer-only
+    actions (approve replenishment, verify critical dates, accept rule
+    changes, approve suggestions as billable) show "Needs a lawyer —
+    switch to the lawyer profile", change nothing, and are logged in the
+    audit trail. Every other role keeps full access.
+33. Clean seed v2 (Dec 5): storage key docketca-v2 — a fresh load seeds
+    pristine (3 matters, Chen $11,500 + $2,350 = $13,850, remaining
+    $3,500 (77%), 42.5 h, trust $4,800) with the clerk profile included.
 
 ## UAT checklist (live browser, as a user — Dec 5, 2026)
 
 - W1 first deadline under 3 minutes (time it).
 - W2 sample order → confirm dates; check the marker numbers link each
-  card to its sentence in the order.
-- W3 new matter chart; untick a line; confirm.
-- W4 move a trigger; check the cascade preview old/new; confirm; undo.
+  card to its sentence in the order — all 5 sentences, all 5 cards.
+- W3 new matter chart; untick a line; confirm. "Add matter" opens a real
+  matter form (name, client, number, court, fee, budget, lead, trigger)
+  and the new matter arrives with a rule chart; confirming a chart twice
+  creates no duplicates.
+- W4 move a trigger; check the cascade preview old/new — one row per line,
+  no duplicates, no date moving earlier; confirm; undo.
+- Calendar drag: drag a deadline — a recalculation preview appears first
+  (dragged date + dependents); nothing moves until confirmed.
 - Today Done (tap + swipe) and snooze (reason required); check the undo
   bar appears and works; stray swipe completes nothing.
 - Why-this-date panel: all fields present incl. verification history.
-- EN/FR toggle flips the UI; client update previews in French.
+- EN/FR toggle flips the UI; client update previews in French; counting
+  steps in the Why panel read in French (no English rule text).
 - Rule change centre: accept-all resolves the banner.
+- Law Clerk profile: switch to P. Nair in the header; add a deadline and
+  mark it Done; attempt to approve the Adeyemi replenishment — check the
+  plain-words block ("Needs a lawyer — switch to the lawyer profile"),
+  no data change, and the audit entry; switch back to the Lawyer and
+  approve it. Attempt to approve a suggestion as the clerk — same block.
 - CSV import dry run; audit export downloads.
 - Scannability: Today reads at a glance; Critical stands out without the
   page looking like an emergency dashboard.
 - Matter financials: stat cards reconcile ($11,500 + $2,350 = $13,850;
   $3,500 left, 77%; trust $4,800 separate); forecast shows 1.7 weeks
-  expected for Chen with all three scenarios; 75% alert visible.
-- Time ledger: filter by lawyer/category/status; log an entry and watch
-  every figure move; approve a suggested entry and see it land in the
-  ledger as unbilled work.
+  expected for Chen with all three scenarios; 77% alert visible (actual %,
+  not a fixed 75%); time-breakdown hours sum to 42.5 h.
+- Time ledger: filter by lawyer/category/status; log a Billable entry and
+  watch it land as Invoiced (outstanding), not Unbilled; approve a
+  suggested entry and see it land in the ledger as invoiced work.
 - Work analytics: profitability explains the collected-vs-invoiced gap in
-  plain words; top activities and split bars carry values.
+  plain words; top activities and split bars carry values; the "Invoiced —
+  outstanding" stat cannot be confused with the "Billed" total.
 - Retainer tracking: transactions reconcile to the trust balance; the
   Adeyemi $0 retainer shows the depleted warning and the draft
   replenishment request; approve it and check the status changes.
 - Firm-wide BI: slice by lawyer (Tremblay → collected $4,600) and watch
   KPIs, charts and the per-matter table update together; open Reports and
-  confirm the same slice is showing there.
+  confirm the same slice is showing there; per-matter rows read
+  "Budget left $X (N% used)".
 - Visual benchmark: every chart/table checked against the Matter financial
-  intelligence bar — values on bars, units, full labels at 390px, nothing
-  truncated or clipped. Any shortfall is a fail, not a cosmetic note.
+  intelligence bar — values on bars, axes with units on every chart, full
+  labels at 390px, nothing truncated or clipped. Any shortfall is a fail,
+  not a cosmetic note. Calendar month/week fit at 390px; deadline names
+  wrap; header profile switcher fits.
 - Phone-only (never claimed verified from the VM): 390px overflow check
   beyond headless, swipe feel on a real phone.

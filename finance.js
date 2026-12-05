@@ -20,11 +20,16 @@ export function entryDollars(e) {
 // "Billable" | "Unbilled" | "Non-billable".
 export function summarizeFinance(entries, budget, trust) {
   const byCat = {};
-  for (const c of CATEGORIES) byCat[c] = { hours: 0, dollars: 0, billed: 0, unbilled: 0 };
+  // byCat.hours counts billable work only (billed + unbilled). Non-billable
+  // hours are tracked separately per category (nonBillHours) so the
+  // category breakdown always sums to the recorded-hours stat: the stat
+  // excludes non-billable time, so the breakdown must too.
+  for (const c of CATEGORIES) byCat[c] = { hours: 0, dollars: 0, billed: 0, unbilled: 0, nonBillHours: 0 };
   let billed = 0, billedHours = 0, unbilled = 0, unbilledHours = 0, nonBillHours = 0;
   for (const e of entries) {
     const d = entryDollars(e);
-    byCat[e.category].hours += e.hours;
+    if (e.status !== "Non-billable") byCat[e.category].hours += e.hours;
+    else byCat[e.category].nonBillHours += e.hours;
     byCat[e.category].dollars += d;
     const b = entryBilling(e);
     if (e.status === "Billable" && (b === "Paid" || b === "Invoiced")) { billed += d; billedHours += e.hours; byCat[e.category].billed += d; }
@@ -53,6 +58,26 @@ export function fmtHours(h) {
 export function entryBilling(e) {
   if (e.status === "Non-billable") return "—";
   return e.billing || (e.status === "Billable" ? "Invoiced" : "Unbilled");
+}
+
+// Possible-duplicate check for an AI-suggested entry against the ledger.
+// Exact same date + description is a duplicate; so is the same work
+// category with at least two shared content words (e.g. a suggestion
+// "Client email review — disclosure documents" against a logged "Client
+// email — disclosure"). It is a warning, never a block — the lawyer still
+// approves. Stopwords are excluded so generic words alone never match.
+const DUP_STOPWORDS = new Set(["the", "a", "an", "and", "or", "of", "to", "for", "with", "on", "re", "le", "la", "les", "de", "des", "du", "et"]);
+function contentWords(s) {
+  return String(s || "").toLowerCase().replace(/[^a-zàâäéèêëîïôöùûüç\s-]/g, " ").split(/[\s-]+/).filter((w) => w.length > 2 && !DUP_STOPWORDS.has(w));
+}
+export function isPossibleDuplicate(entries, sg) {
+  const sgWords = contentWords(sg.item);
+  return entries.some((e) => {
+    if (e.date === sg.date && e.item.toLowerCase() === String(sg.item).toLowerCase()) return true;
+    if (e.category !== sg.category) return false;
+    const shared = contentWords(e.item).filter((w) => sgWords.includes(w));
+    return new Set(shared).size >= 2;
+  });
 }
 
 export function summarizeFinanceFull(entries, budget, trust, users = []) {

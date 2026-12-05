@@ -7,6 +7,10 @@ export const USERS = [
   { id: "u-patel", name: "J. Patel", role: "Paralegal", initials: "JP", costRate: 80 },
   { id: "u-roy", name: "M. Roy", role: "Associate", initials: "MR", costRate: 120 },
   { id: "u-singh", name: "S. Singh", role: "Admin", initials: "SS", costRate: 60 },
+  // Law Clerk profile: docketing work only — see permissions.js. Added as a
+  // named synthetic user because none of the four seed users is a clerk
+  // (J. Patel is a licensed Paralegal, a different role in Ontario).
+  { id: "u-nair", name: "P. Nair", role: "Law Clerk", initials: "PN", costRate: 90 },
 ];
 
 export const CURRENT_USER_ID = "u-patel";
@@ -68,7 +72,7 @@ export function buildSeed() {
       ruleVersion: chartItem.ruleVersion, lastVerified: chartItem.lastVerified,
       serviceMethod: chartItem.serviceMethod, critical: chartItem.critical,
       firmRule: chartItem.firmRule, dependsOn: chartItem.dependsOn,
-      triggerEvent: chartItem.triggerEvent, source: chartItem.source || "chart",
+      triggerEvent: chartItem.triggerEvent, source: chartItem.source === "trigger" ? "chart" : (chartItem.source || "chart"),
       status: "Confirmed", owner: extra.owner || m.owner, backup: extra.backup || "u-roy",
       clientVisible: extra.clientVisible !== undefined ? extra.clientVisible : true,
       verifiedBy: extra.verifiedBy || null, verifiedAt: extra.verifiedAt || null,
@@ -132,7 +136,9 @@ export function buildSeed() {
   const hearingISO = d(12);
   const hearingDate = parseISO(hearingISO);
   const factum = computeDaysBefore(hearingDate, 7, "ON");
+  const respFactum = computeDaysBefore(hearingDate, 4, "ON");
   const costs = computeDeadline(hearingDate, 10, "ON");
+  const draftOrders = computeDeadline(hearingDate, 5, "ON");
   const order = {
     id: "ord-1", matterId: "m-chen", title: "Order of Justice R. Martin — motion for summary judgment",
     text: sampleOrderText(hearingISO),
@@ -141,22 +147,36 @@ export function buildSeed() {
         id: "prop-hearing", name: "Hearing — motion for summary judgment", nameFr: "Audience — motion en jugement sommaire",
         dateISO: hearingISO, confidence: "high", sourceNum: 1,
         sourceSentence: "The motion for summary judgment shall be heard on " + hearingISO + " at 10:00 a.m. in Toronto.",
-        steps: ["Date stated in the order."],
+        steps: ["Date stated in the order."], calc: null,
         critical: true, checked: true, owner: "u-tremblay", backup: "u-patel", clientVisible: true,
       },
       {
         id: "prop-factum", name: "Serve moving party factum (7 days before hearing)", nameFr: "Signifier le mémoire de la partie requérante (7 jours avant l'audience)",
         dateISO: iso(factum.date), confidence: "low", calculated: true, sourceNum: 2,
         sourceSentence: "Calculated from the hearing date — this date does NOT appear in the order.",
-        steps: factum.steps, holidaysSkipped: factum.holidaysSkipped,
+        steps: factum.steps, holidaysSkipped: factum.holidaysSkipped, calc: { type: "daysBefore", n: 7, base: "hearing" },
+        critical: false, checked: false, owner: "u-patel", backup: "u-roy", clientVisible: false,
+      },
+      {
+        id: "prop-resp-factum", name: "Serve responding party factum (4 days before hearing)", nameFr: "Signifier le mémoire de la partie intimée (4 jours avant l'audience)",
+        dateISO: iso(respFactum.date), confidence: "low", calculated: true, sourceNum: 3,
+        sourceSentence: "The responding party shall serve its responding factum at least 4 days before the hearing.",
+        steps: respFactum.steps, holidaysSkipped: respFactum.holidaysSkipped, calc: { type: "daysBefore", n: 4, base: "hearing" },
         critical: false, checked: false, owner: "u-patel", backup: "u-roy", clientVisible: false,
       },
       {
         id: "prop-costs", name: "Serve costs submissions (10 days after hearing)", nameFr: "Signifier les observations sur les dépens (10 jours après l'audience)",
         dateISO: iso(costs.date), confidence: "medium", sourceNum: 4,
         sourceSentence: "Costs submissions, if any, shall be served within 10 days after the hearing.",
-        steps: costs.steps, holidaysSkipped: costs.holidaysSkipped,
+        steps: costs.steps, holidaysSkipped: costs.holidaysSkipped, calc: { type: "daysAfter", n: 10, base: "hearing" },
         critical: false, checked: true, owner: "u-patel", backup: "u-roy", clientVisible: false,
+      },
+      {
+        id: "prop-draft-orders", name: "Exchange draft orders (5 days after hearing)", nameFr: "Échanger les projets d'ordonnance (5 jours après l'audience)",
+        dateISO: iso(draftOrders.date), confidence: "low", calculated: true, sourceNum: 5,
+        sourceSentence: "The parties shall exchange draft orders within 5 days after the hearing.",
+        steps: draftOrders.steps, holidaysSkipped: draftOrders.holidaysSkipped, calc: { type: "daysAfter", n: 5, base: "hearing" },
+        critical: false, checked: false, owner: "u-patel", backup: "u-roy", clientVisible: false,
       },
     ],
   };
@@ -239,7 +259,7 @@ export function buildSeed() {
   };
 
   return {
-    version: 1, seededAt: iso(today), lang: "en", reminderLang: "en", reportLang: "en",
+    version: 2, seededAt: iso(today), lang: "en", reminderLang: "en", reportLang: "en",
     currentUserId: CURRENT_USER_ID, setupDone: false,
     users: USERS, matters, deadlines, ruleChanges, orders: [order], finance,
     activity: [

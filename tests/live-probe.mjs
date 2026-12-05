@@ -12,15 +12,34 @@ async function get(path) {
 }
 const home = await get("/");
 check("home returns 200", home.status === 200, `got ${home.status}`);
-for (const needle of ["DocketCA", "Demo prototype", "Why this date?", "stepper", "view-today", "EN | FR"]) {
+for (const needle of ["DocketCA", "Demo prototype", "Why this date?", "stepper", "view-today", "EN | FR", "profile-switcher", "matter-modal"]) {
   check(`home contains "${needle}"`, home.text.includes(needle));
 }
-for (const f of ["/rules.js", "/i18n.js", "/seed.js", "/app.js", "/fin.js", "/finance.js", "/styles.css"]) {
+for (const f of ["/rules.js", "/i18n.js", "/seed.js", "/app.js", "/fin.js", "/finance.js", "/permissions.js", "/styles.css"]) {
   const r = await get(f);
   check(`${f} returns 200 (${r.text.length} bytes)`, r.status === 200 && r.text.length > 500, `got ${r.status}`);
 }
 check("rules.js served contains Rule 3.01", (await get("/rules.js")).text.includes("3.01"));
 check("fin.js served contains five views", (await get("/fin.js")).text.includes("Firm-wide BI"));
 check("finance.js served contains forecast", (await get("/finance.js")).text.includes("forecastRunway"));
+// Fix round (Dec 5 UAT) + Law Clerk profile: the new code must be in the
+// served JS, not just in the repo.
+const rules = (await get("/rules.js")).text;
+check("rules.js served contains cascadeRows (dedupe)", rules.includes("cascadeRows"));
+check("rules.js served contains previewDragMove", rules.includes("previewDragMove"));
+check("rules.js served contains FR holiday names", rules.includes("HOLIDAY_NAMES_FR"));
+const seed = (await get("/seed.js")).text;
+check("seed.js served contains the Law Clerk (u-nair)", seed.includes("u-nair"));
+check("seed.js served contains both new order proposals", seed.includes("prop-resp-factum") && seed.includes("prop-draft-orders"));
+const appJs = (await get("/app.js")).text;
+check("app.js served contains the matter form", appJs.includes("saveMatterForm"));
+check("app.js served contains the permission guard", appJs.includes("blockIfLawyerOnly"));
+check("app.js served contains the client-update draft", appJs.includes("clientUpdateDraft"));
+const finJs = (await get("/fin.js")).text;
+check("fin.js served contains the actual-% budget alert", finJs.includes("Budget ${full.pct}%"));
+check("fin.js served contains Invoiced — outstanding", finJs.includes("invoicedOutstanding"));
+check("fin.js served contains the chart axes", finJs.includes("fin-yaxis") && finJs.includes("hbar-axis"));
+const perms = (await get("/permissions.js")).text;
+check("permissions.js served contains the lawyer-only list", perms.includes("approveReplenishment") && perms.includes("approveSuggestion"));
 console.log(`\nLive probe (${BASE}): ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

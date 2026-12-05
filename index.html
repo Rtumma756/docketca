@@ -28,6 +28,7 @@
     <button class="nav-btn" data-view="settings" id="nav-settings">Settings</button>
   </nav>
   <div class="top-actions">
+    <label class="profile-switcher"><span id="profile-label">Profile</span><select id="profile-switcher" aria-label="Switch profile"></select></label>
     <button id="cmdk-btn" class="icon-btn" aria-label="Search (Ctrl or Cmd K)">⌘K</button>
     <button id="lang-toggle" class="lang-toggle" aria-label="Switch language">EN | FR</button>
     <button id="add-btn" class="primary-btn">+ Add</button>
@@ -294,6 +295,40 @@
   <div class="row-actions">
     <button class="primary-btn" id="cascade-confirm">Confirm change</button>
     <button class="ghost-btn" id="cascade-cancel">Cancel</button>
+  </div>
+</div>
+
+<!-- New matter modal -->
+<div id="matter-modal" class="sheet hidden" role="dialog" aria-label="New matter">
+  <h2 id="matter-form-title">New matter</h2>
+  <div class="card">
+    <label><span id="lbl-matter-name">Matter name</span><input type="text" id="mf-name" placeholder="e.g. Chen v. Northview Holdings"></label>
+    <label><span id="lbl-matter-client">Client</span><input type="text" id="mf-client" placeholder="e.g. Mei Chen"></label>
+    <label><span id="lbl-matter-number">Matter number</span><input type="text" id="mf-number" placeholder="e.g. M-2026-0160"></label>
+    <label><span id="lbl-matter-court">Court / jurisdiction</span>
+      <select id="mf-court">
+        <option value="ON">Ontario Superior Court of Justice</option>
+        <option value="BC">BC Supreme Court</option>
+        <option value="AB">Court of King's Bench of Alberta</option>
+        <option value="FC">Federal Court of Canada</option>
+      </select>
+    </label>
+    <label><span id="lbl-matter-area">Practice area</span><input type="text" id="mf-area" placeholder="e.g. Litigation"></label>
+    <label><span id="lbl-matter-fee">Fee arrangement</span>
+      <select id="mf-fee">
+        <option value="Hourly">Hourly</option>
+        <option value="Fixed fee">Fixed fee</option>
+        <option value="Contingency">Contingency</option>
+      </select>
+    </label>
+    <label><span id="lbl-matter-budget">Fee budget (CAD)</span><input type="number" id="mf-budget" min="0" step="100" value="15000"></label>
+    <label><span id="lbl-matter-lead">Matter lead</span><select id="mf-lead"></select></label>
+    <label><span id="lbl-matter-trigger">Trigger event</span><select id="mf-trigger"></select></label>
+    <label><span id="lbl-matter-trigger-date">Trigger date</span><input type="date" id="mf-trigger-date"></label>
+    <div class="row-actions">
+      <button class="primary-btn" id="matter-save">Create matter</button>
+      <button class="ghost-btn" id="matter-cancel">Cancel</button>
+    </div>
   </div>
 </div>
 

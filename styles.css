@@ -51,6 +51,15 @@ label small { display: block; font-weight: 400; margin-top: 4px; }
 }
 .nav-btn.active { background: var(--blue); color: #fff; }
 .top-actions { display: flex; gap: 8px; align-items: center; flex: none; }
+/* Profile switcher: current persona + role, always visible in the header. */
+.profile-switcher { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: #b8c7d8; margin-bottom: 0; }
+.profile-switcher select { background: rgba(255,255,255,.12); color: #fff; border: 0; border-radius: 8px; padding: 8px 8px; font-weight: 700; font-size: 13px; max-width: 170px; min-height: 40px; }
+.profile-switcher select option { color: var(--ink); }
+/* Lawyer-only tag: shown beside a blocked action while the Law Clerk
+   profile is active. The button stays clickable so the attempt shows the
+   plain-words block message (and is logged) instead of silently doing
+   nothing. */
+.tag.lawyer-only { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
 .icon-btn { background: rgba(255,255,255,.12); color: #fff; border: 0; border-radius: 8px; padding: 6px 10px; min-height: 40px; }
 .lang-toggle { background: rgba(255,255,255,.12); color: #fff; border: 0; border-radius: 8px; padding: 8px 12px; font-weight: 700; }
 .primary-btn { background: var(--blue); color: #fff; border: 0; border-radius: 8px; padding: 10px 18px; font-weight: 700; }
@@ -207,7 +216,7 @@ label small { display: block; font-weight: 400; margin-top: 4px; }
 
 /* Calendar */
 .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
-.cal-day { background: #fff; border: 1px solid var(--line); border-radius: 8px; min-height: 84px; padding: 6px; font-size: 12.5px; }
+.cal-day { background: #fff; border: 1px solid var(--line); border-radius: 8px; min-height: 84px; padding: 6px; font-size: 12.5px; min-width: 0; overflow: hidden; }
 .cal-day.today { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
 .cal-day .dnum { font-weight: 800; }
 .cal-chip { background: #eef4ff; border-radius: 6px; padding: 3px 6px; margin-top: 4px; font-size: 11.5px; font-weight: 600; cursor: grab; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -290,11 +299,17 @@ th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spa
 @media (max-width: 480px) {
   body { font-size: 14.5px; }
   #app { padding: 8px 10px 110px; }
+  #topbar { padding: 8px 8px; gap: 6px; }
+  .profile-switcher span { display: none; }
+  .profile-switcher select { max-width: 100px; font-size: 12px; padding: 8px 4px; }
+  .lang-toggle { padding: 8px 8px; }
+  #add-btn { padding: 10px 10px; }
   #stepper { padding: 12px 10px 2px; }
   .stepper-track { grid-template-columns: 1fr; }
   .step-card { display: none; }
   .step-card.active { display: block; }
   .dl-row { grid-template-columns: 44px minmax(0, 1fr) auto; }
+  .dl-name { white-space: normal; overflow: visible; }
   .dl-date { grid-column: 2; grid-row: 2; text-align: left; }
   .dl-row .avatar { display: none; }
   .dl-done-btn { grid-column: 3; grid-row: 1 / span 2; }
@@ -332,6 +347,19 @@ th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spa
 .chip-scroll { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: thin; }
 .chip-scroll .chip { flex: none; white-space: nowrap; }
 .fin-chart { display: flex; gap: 8px; align-items: flex-end; height: 170px; padding: 10px 4px 0; border-bottom: 1px solid var(--line); }
+/* Chart axes: the vertical chart gets a y-axis with units on the left; the
+   horizontal rows get a scale axis under the track column; the budget bar
+   gets 0 / half / max ticks. Every chart now carries its scale. */
+.fin-chart-wrap { display: flex; gap: 6px; align-items: stretch; }
+.fin-chart-wrap .fin-chart { flex: 1; min-width: 0; }
+.fin-yaxis { display: flex; flex-direction: column; justify-content: space-between; font-size: 11px; color: var(--muted); text-align: right; height: 170px; padding: 10px 0 24px; box-sizing: border-box; white-space: nowrap; flex: none; }
+.fin-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin: 2px 0 4px; }
+.hbar-axis { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: 10px; padding: 2px 0 8px; }
+.hbar-axis .ticks { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+/* Client-update preview (docket card): live draft in both languages. */
+.client-preview { background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
+.client-preview-lang { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
+.client-preview pre { white-space: pre-wrap; font-family: inherit; font-size: 13.5px; margin: 0; }
 .fin-bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
 .fin-bar { width: 70%; max-width: 52px; background: var(--blue); border-radius: 6px 6px 0 0; }
 .fin-bar-label { font-size: 11px; font-weight: 700; color: var(--muted); margin-top: 6px; text-align: center; overflow-wrap: break-word; line-height: 1.2; }
@@ -388,6 +416,7 @@ th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spa
 }
 @media (max-width: 480px) {
   .hbar-row { grid-template-columns: 96px minmax(0, 1fr) auto; }
+  .hbar-axis { grid-template-columns: 96px minmax(0, 1fr) auto; }
   .hbar-label { font-size: 12.5px; }
   .fin-ledger-row.ledger-wide { grid-template-columns: 78px minmax(0, 1fr); }
   .fin-ledger-row.ledger-wide .fin-ledger-hours { grid-column: 2; }
