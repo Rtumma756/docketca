@@ -1,0 +1,198 @@
+# QUALITY-BAR — DocketCA
+
+Standing rules + proven-good list + regression gate. No fix or update ships
+unless the suite is green AND the live flow has had a user-perspective
+acceptance test (live browser tap-through + phone test). A green suite with an
+untested live flow is unfinished work.
+
+## Standing rules (user-set)
+
+1. **Always free (Dec 4, 2026):** free tiers only, no paid keys, no spending,
+   no paywall. DocketCA is browser-only: localStorage, no server, no keys.
+2. **Always do a UAT as a user (Dec 4, 2026):** every build and fix round gets
+   a user-perspective acceptance test — live browser tap-through of the real
+   flows plus the phone test — before it is called done.
+3. **New fixes must never compromise the basics (Dec 3, 2026):** a regression
+   suite runs after each fix or update; no update ships unless it is green.
+4. **3-step UI (Dec 1, 2026):** simple 3-step process — 1 Add deadline,
+   2 Review chart, 3 Today — each step with its own background image and
+   interactive animation, plus a sample showing how it works. Mobile-fit
+   390px, no overflow, swipe navigation, less clutter, short crisp screens,
+   few words, visuals over paragraphs, clear Next options.
+5. **User testing (Nov 29, 2026):** verify every feature pulls the right
+   values; apply fixes for anything found.
+6. **Demo honesty (Dec 5, 2026 — DocketCA-specific, non-negotiable):** a wrong
+   date in a real matter is a malpractice event. The demo banner is on every
+   screen, rule sets carry a "DEMO — not lawyer-verified" badge, and seed
+   dates must follow the engine's own math. Never present demo dates as real
+   legal content. The mock's sample dates were wrong (hearing Nov 20 + 14
+   days is Dec 4, not Dec 1) — do not copy them.
+11. **Visual quality — Matter financial intelligence benchmark (Dec 5,
+    2026):** every graph, chart, card and table matches the ChatGPT "Matter
+    financial intelligence" dashboard (see DOCKETCA-MATTER-PAGE-REVIEW.md):
+    clean hierarchy, legible labels at 390px, computed figures, nothing
+    truncated or clipped. Every chart has a visible value on every
+    bar/segment, axes with units, restrained colour (one accent + muted
+    neutrals, colour never the only signal), and every figure is computed
+    live from the underlying data — no hard-coded showcase numbers anywhere
+    in the shipped UI. The live UAT checks each chart/table against this
+    and lists any that fall short as a fail, not a cosmetic note.
+12. **Trust is never revenue, never budget (Ontario, Dec 5, 2026):** trust
+    accounting is a separate, auditable subsystem. The analytics layer must
+    never become the accounting ledger of record. Trust, billing and
+    financial reporting are distinct records with reconciliation; trust
+    funds are never netted into revenue or budget anywhere in the UI.
+
+## Design priorities (user, Dec 5, 2026)
+
+7. **Today scannability:** deadlines immediately scannable. Critical dates
+   stand out WITHOUT an emergency-dashboard look — one Critical tag + a
+   subtle left-edge accent on that row only. The rest of the list stays calm
+   and neutral.
+8. **Review source verification is the centrepiece:** the source sentence +
+   document position dominate each date card. The highlight in the order and
+   the proposed date share the same marker/number, so each date traces to
+   its exact sentence in one glance. Never bury the source under pickers.
+9. **"Why this date?" is the biggest differentiator:** trigger + date, rule
+   citation, counting steps in plain words, holidays skipped, service method
+   and deemed-service adjustment, rule version, last-verified date, AND the
+   verification history (who verified, when). Most complete panel in the app.
+   The panel is visible on the main Today screen; verification stamps are
+   visible on rows; History is one tap away. Never bury them in menus.
+10. **Mobile swipe safety:** large touch targets (44px min), swipe shows
+    clear feedback (confirm state + undo bar), and a stray swipe must NEVER
+    complete a deadline by accident — completion needs an explicit confirm
+    tap, and every completion is undoable immediately with a generous
+    (10-second) undo window.
+
+## Proven-good list (regression gate)
+
+1. Engine: Ontario Rule 3.01 — exclude first day, include last; ≤7 days
+   skips holidays (incl. weekends, Rule 1.03); last day on a holiday rolls
+   to the next non-holiday; after-4 p.m. / holiday service deemed next
+   business day. Covered by regression tests 1–5, 9.
+2. Engine: limitation 2 years from discovery, rolls off holidays; flagged
+   Critical; requires second-person verification stamp.
+3. Engine: full Ontario chart cascades (defence → reply → affidavit →
+   firm review) with correct dates; BC/AB/FC charts build.
+4. Engine: counting backwards (7 days before a hearing) matches the
+   forward engine.
+5. Seed data: 3 matters (ON/BC/FC); every seeded chart date matches engine
+   recomputation; sample-order proposed dates are engine-derived; the
+   low-confidence factum starts unchecked; seeded rule change has old ≠ new.
+6. Today: Overdue / Due today / This week / Next 30 days sections, filters
+   (Mine/Everyone/Critical/matter), sync badge, rule-change banner, Why
+   panel visible beside the list on desktop.
+7. Today rows: checkbox + Done button, Critical tag + left-edge accent
+   only, verification stamp or "needs verification" tag, owner avatar,
+   plain-language due date. Swipe right arms Done confirm, swipe left arms
+   Snooze confirm — neither completes without a tap; undo bar 10 s.
+8. Why panel: trigger, citation, counting steps, holidays skipped, service
+   method, rule version + last-verified + DEMO badge, verified-by line,
+   full verification history, Verify + History + Report-a-problem buttons,
+   rule-change mini-banner when applicable.
+9. Review: order text with numbered, highlighted source sentences; date
+   cards carry the same marker number + source sentence at the top;
+   confidence chips; low-confidence calculated date amber, unchecked, with
+   warning; owner/backup pickers; Critical + Share-with-client toggles;
+   footer shows reminder defaults + calendar; Confirm checked / Review
+   unchecked / Discard; nothing added until confirmed.
+10. Chart review (W3): per-line toggles, dependency warning, firm-rule
+    label, rule version banner, Why link per line, confirm writes deadlines.
+11. Cascade (W4): trigger move shows old/new preview; confirm recalculates
+    and logs; undo restores old dates and trigger.
+12. Rule change centre (W5): accept-all or review-each; unaccepted stay
+    flagged "Rule changed, review needed".
+13. Import (W9): mapping preview + dry run + counts; imported dates marked
+    "Imported, not recalculated".
+14. Sync (W10): Outlook connected / Google error seeded; Fix reconnects;
+    Simulate failure re-breaks it; sync log visible.
+15. Client/billing: C1 client update preview EN/FR with approval gate
+    (simulated send, logged); C2 milestone notice on completion; B1 draft
+    time entry/disbursement prompts (nothing posts); B2 attach summary;
+    R1 audit export downloads a real CSV.
+16. Calendar: month/week/agenda, filters, sync badge, drag-to-reschedule
+    with history entry + undo.
+17. Bilingual: full EN/FR UI toggle; reminder and client-report languages
+    switchable independently; FR is real translation (suite checks coverage).
+18. Command bar (Ctrl/Cmd+K) finds matters, deadlines and actions.
+19. Setup (W1): language/province/role/start choice + non-blocking
+    checklist; first deadline under 3 minutes (UAT observation).
+20. No external fetches, no keys, no paid services; demo banner on every
+    screen; Reset demo restores the seed.
+21. Matter financials (view 1): four stat cards + fee-consumption bar +
+    trust row computed live from one ledger — billed $11,500 + unbilled
+    $2,350 = $13,850 total, remaining $3,500 (77%), 42.5 h; trust $4,800
+    tracked separately. The mock's $850 gap is not reproduced.
+22. Retainer depletion forecast: runway in weeks from budget remaining ÷
+    average weekly fees, with Conservative / Expected / Optimistic
+    scenarios and a depletion date; alerts at 75% and 90% budget
+    consumption; a forecast never moves trust money.
+23. Time ledger (view 2): who did what, when, how long — date, owner,
+    item, category, hours, rate, dollars, billable status, billing state
+    (Paid/Invoiced/Unbilled); "+ Log time" adds an entry and recomputes
+    every figure; slice by category/owner/status/period.
+24. AI time-capture approval (view 2): suggested entries from email/call/
+    meeting/document activity; nothing is billable until a lawyer approves
+    it; approval adds the entry (Billable, uninvoiced) and recomputes;
+    duplicate warning on same date + description; rejected suggestions stay
+    visible; personal activity excluded. Detection itself is a later
+    release — the data shape and approval workflow are what ship now.
+25. Work analytics (view 3): time-by-activity chart (value on every bar),
+    work-value breakdown bars, billable vs non-billable split, utilization,
+    top activities by value, and matter profitability — collected revenue,
+    invoiced (outstanding), internal labour cost at per-person cost rates,
+    profit on a collected basis AND profit if all invoiced fees are
+    collected, with the plain-words explanation of the gap.
+26. Retainer tracking (view 4): received / used / balance cards, transaction
+    table with running balance that reconciles to the trust figure on every
+    matter; depleted retainer flagged; draft replenishment request requires
+    lawyer approval before anything is sent (nothing sends in the demo).
+27. Firm-wide BI (view 5 + Reports): one shared slice state (lawyer,
+    practice area, category, status, billing, period) — picking a slice
+    updates every chart, table and KPI together, in both places; KPIs
+    (collected / outstanding / unbilled / utilization / profit) and charts
+    (by client, lawyer, practice area) all derive from the ledgers; the
+    window is labelled explicitly; a slice never changes what the budget
+    says (remaining/pct always use the full-ledger billed figure).
+28. Billing-aware ledger: an entry counts as billed only when Billable AND
+    Paid/Invoiced; Billable-but-uninvoiced time counts as unbilled work and
+    never shrinks budget remaining.
+29. Visual benchmark (rule 11) holds on every chart/table: values on bars,
+    units labelled, full labels at 390px, no overflow on fin views 2–5 at
+    390px (smoke sweep).
+
+## UAT checklist (live browser, as a user — Dec 5, 2026)
+
+- W1 first deadline under 3 minutes (time it).
+- W2 sample order → confirm dates; check the marker numbers link each
+  card to its sentence in the order.
+- W3 new matter chart; untick a line; confirm.
+- W4 move a trigger; check the cascade preview old/new; confirm; undo.
+- Today Done (tap + swipe) and snooze (reason required); check the undo
+  bar appears and works; stray swipe completes nothing.
+- Why-this-date panel: all fields present incl. verification history.
+- EN/FR toggle flips the UI; client update previews in French.
+- Rule change centre: accept-all resolves the banner.
+- CSV import dry run; audit export downloads.
+- Scannability: Today reads at a glance; Critical stands out without the
+  page looking like an emergency dashboard.
+- Matter financials: stat cards reconcile ($11,500 + $2,350 = $13,850;
+  $3,500 left, 77%; trust $4,800 separate); forecast shows 1.7 weeks
+  expected for Chen with all three scenarios; 75% alert visible.
+- Time ledger: filter by lawyer/category/status; log an entry and watch
+  every figure move; approve a suggested entry and see it land in the
+  ledger as unbilled work.
+- Work analytics: profitability explains the collected-vs-invoiced gap in
+  plain words; top activities and split bars carry values.
+- Retainer tracking: transactions reconcile to the trust balance; the
+  Adeyemi $0 retainer shows the depleted warning and the draft
+  replenishment request; approve it and check the status changes.
+- Firm-wide BI: slice by lawyer (Tremblay → collected $4,600) and watch
+  KPIs, charts and the per-matter table update together; open Reports and
+  confirm the same slice is showing there.
+- Visual benchmark: every chart/table checked against the Matter financial
+  intelligence bar — values on bars, units, full labels at 390px, nothing
+  truncated or clipped. Any shortfall is a fail, not a cosmetic note.
+- Phone-only (never claimed verified from the VM): 390px overflow check
+  beyond headless, swipe feel on a real phone.

@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DocketCA — Canadian docketing, with the rule behind every date</title>
+<meta name="description" content="DocketCA prototype: Canadian court deadlines, computed in the browser, with the rule and the math behind every date. Demo — not legal advice.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="demo-banner" role="note">
+  <span class="demo-dot" aria-hidden="true">!</span>
+  <span id="demo-banner-text">Demo prototype — dates are illustrative, not legal advice. Verify every deadline with a lawyer.</span>
+  <span class="demo-badge" id="demo-badge">DEMO — not lawyer-verified</span>
+</div>
+
+<header id="topbar">
+  <div class="brand" id="brand-home" role="button" tabindex="0" aria-label="DocketCA home">
+    <span class="brand-mark" aria-hidden="true">§</span>
+    <span class="brand-name">DocketCA</span>
+    <span class="brand-sub" id="brand-sub">Canadian docketing</span>
+  </div>
+  <nav id="main-nav" aria-label="Main">
+    <button class="nav-btn active" data-view="today" id="nav-today">Today</button>
+    <button class="nav-btn" data-view="matters" id="nav-matters">Matters</button>
+    <button class="nav-btn" data-view="calendar" id="nav-calendar">Calendar</button>
+    <button class="nav-btn" data-view="reports" id="nav-reports">Reports</button>
+    <button class="nav-btn" data-view="settings" id="nav-settings">Settings</button>
+  </nav>
+  <div class="top-actions">
+    <button id="cmdk-btn" class="icon-btn" aria-label="Search (Ctrl or Cmd K)">⌘K</button>
+    <button id="lang-toggle" class="lang-toggle" aria-label="Switch language">EN | FR</button>
+    <button id="add-btn" class="primary-btn">+ Add</button>
+  </div>
+</header>
+
+<!-- 3-step guided flow: Add → Review → Today -->
+<section id="stepper" aria-label="How it works">
+  <div class="stepper-track" id="stepper-track">
+    <div class="step-card" data-step="1" role="button" tabindex="0" aria-label="Step 1: Add deadline">
+      <div class="step-art art-add" aria-hidden="true"><span class="art-glyph">▣</span><span class="art-chip">Dec 12</span></div>
+      <div class="step-num">1</div>
+      <h2 id="step1-title">Add deadline</h2>
+      <p id="step1-sub">Matter, court, trigger</p>
+      <div class="step-sample" id="step1-sample">Sample: serve a statement of defence — 20 days after service, Ontario Rule 3.01.</div>
+    </div>
+    <div class="step-card" data-step="2" role="button" tabindex="0" aria-label="Step 2: Review chart">
+      <div class="step-art art-review" aria-hidden="true"><span class="art-glyph">☰</span><span class="art-chip">✓ 4 dates</span></div>
+      <div class="step-num">2</div>
+      <h2 id="step2-title">Review chart</h2>
+      <p id="step2-sub">Check the chart</p>
+      <div class="step-sample" id="step2-sample">Every date shows its rule, its math, and its holidays skipped.</div>
+    </div>
+    <div class="step-card" data-step="3" role="button" tabindex="0" aria-label="Step 3: Today">
+      <div class="step-art art-today" aria-hidden="true"><span class="art-glyph">✓</span><span class="art-chip">Due in 3 days</span></div>
+      <div class="step-num">3</div>
+      <h2 id="step3-title">Today</h2>
+      <p id="step3-sub">Do today's work</p>
+      <div class="step-sample" id="step3-sample">One tap to mark done. Snooze asks for a reason — never moves the due date.</div>
+    </div>
+  </div>
+  <div class="stepper-dots" id="stepper-dots" aria-hidden="true">
+    <span class="dot active" data-step="1"></span><span class="dot" data-step="2"></span><span class="dot" data-step="3"></span>
+  </div>
+</section>
+
+<main id="app">
+  <!-- ============ TODAY ============ -->
+  <section class="view active" id="view-today" aria-label="Today">
+    <div class="view-head">
+      <h1 id="today-title">Today</h1>
+      <span class="sync-badge ok" id="sync-badge-today" role="status">● Outlook connected · Google error</span>
+    </div>
+    <div class="chips" id="today-filters" role="group" aria-label="Filters">
+      <button class="chip" data-filter="mine">Mine</button>
+      <button class="chip active" data-filter="everyone">Everyone</button>
+      <button class="chip" data-filter="critical">Critical</button>
+      <select id="matter-picker" aria-label="Filter by matter"><option value="">All matters</option></select>
+    </div>
+    <div id="rule-change-banner" class="rule-banner hidden" role="alert">
+      <span id="rule-change-text">A rule change affects open deadlines — review needed.</span>
+      <button class="link-btn" id="rule-change-open">Review</button>
+    </div>
+    <div class="today-layout">
+      <div class="today-sections">
+        <div id="today-list"></div>
+        <div id="bulk-bar" class="bulk-bar hidden">
+          <span id="bulk-count">0 selected</span>
+          <button id="bulk-reassign">Reassign</button>
+          <button id="bulk-done">Mark done</button>
+          <button id="bulk-verify">Request verification</button>
+        </div>
+      </div>
+      <div id="why-slot"></div>
+    </div>
+  </section>
+
+  <!-- ============ ADD (Step 1) ============ -->
+  <section class="view" id="view-add" aria-label="Add deadline">
+    <div class="view-head"><h1 id="add-title">Add deadline</h1></div>
+    <div class="add-modes">
+      <button class="mode-btn active" id="mode-trigger">Start from a trigger</button>
+      <button class="mode-btn" id="mode-order">Add from an order</button>
+    </div>
+    <div id="add-trigger-form" class="card">
+      <label><span id="lbl-matter">Matter</span>
+        <select id="f-matter"></select>
+      </label>
+      <label><span id="lbl-court">Court</span>
+        <select id="f-court">
+          <option value="ON">Ontario Superior Court of Justice</option>
+          <option value="BC">BC Supreme Court</option>
+          <option value="AB">Court of King's Bench of Alberta</option>
+          <option value="FC">Federal Court of Canada</option>
+        </select>
+      </label>
+      <label><span id="lbl-trigger">Trigger event</span>
+        <select id="f-event">
+          <option value="Service of statement of claim">Service of statement of claim</option>
+          <option value="Service of notice of civil claim">Service of notice of civil claim</option>
+          <option value="Service of application record">Service of application record</option>
+          <option value="Discovery">Discovery</option>
+        </select>
+      </label>
+      <label><span id="lbl-trigger-date">Trigger date</span><input type="date" id="f-date"></label>
+      <label><span id="lbl-service-time">Service time</span><input type="time" id="f-time" value="12:00">
+        <small id="time-hint">After 4 p.m. counts as served the next business day (Rule 3.01).</small>
+      </label>
+      <div class="row-actions">
+        <button class="primary-btn" id="build-chart-btn">Build chart →</button>
+        <button class="ghost-btn" id="add-manual-btn">Add a manual deadline instead</button>
+      </div>
+    </div>
+    <div id="add-order-drop" class="card hidden">
+      <div class="dropzone" id="dropzone" role="button" tabindex="0">
+        <p id="drop-text">Drop a court order here, or use the sample order</p>
+        <button class="primary-btn" id="use-sample-order">Use the sample order</button>
+      </div>
+      <p class="hint" id="order-hint">The system proposes dates from the document. Nothing is added until you confirm each one.</p>
+    </div>
+    <div id="manual-form" class="card hidden">
+      <label><span id="lbl-manual-name">Deadline name</span><input type="text" id="f-manual-name" placeholder="e.g. File motion record"></label>
+      <label><span id="lbl-manual-date">Due date</span><input type="date" id="f-manual-date"></label>
+      <label><span id="lbl-manual-matter">Matter</span><select id="f-manual-matter"></select></label>
+      <button class="primary-btn" id="manual-save">Save manual deadline</button>
+    </div>
+  </section>
+
+  <!-- ============ REVIEW (Step 2 / W2) ============ -->
+  <section class="view" id="view-review" aria-label="Review proposed dates">
+    <div class="view-head"><h1 id="review-title">Review proposed dates</h1></div>
+    <div class="review-layout">
+      <div class="review-left card">
+        <h2 id="order-title">Sample court order</h2>
+        <pre id="order-text" class="order-text" aria-label="Order text"></pre>
+      </div>
+      <div class="review-right" id="review-cards"></div>
+    </div>
+    <div class="review-footer card">
+      <span id="reminder-defaults">Reminders: 14, 7, 3 and 1 days before, and the morning of</span>
+      <span id="review-calendar">Calendar: Outlook connected · Google error</span>
+      <div class="row-actions">
+        <button class="primary-btn" id="confirm-checked">Confirm checked dates</button>
+        <button class="ghost-btn" id="review-unchecked">Review unchecked first</button>
+        <button class="danger-btn" id="discard-review">Discard</button>
+      </div>
+      <p class="hint" id="review-hint">Nothing is added until you confirm. Undo lives in History.</p>
+    </div>
+  </section>
+
+  <!-- ============ CHART REVIEW (W3) ============ -->
+  <section class="view" id="view-chart" aria-label="Deadline chart">
+    <div class="view-head"><h1 id="chart-title">Deadline chart</h1></div>
+    <div class="card" id="chart-banner"></div>
+    <div id="chart-lines"></div>
+    <div class="row-actions">
+      <button class="primary-btn" id="confirm-chart">Confirm chart</button>
+      <button class="ghost-btn" id="chart-back">Back</button>
+    </div>
+  </section>
+
+  <!-- ============ MATTERS ============ -->
+  <section class="view" id="view-matters" aria-label="Matters">
+    <div class="view-head"><h1 id="matters-title">Matters</h1>
+      <button class="primary-btn" id="new-matter-btn">+ New matter</button>
+    </div>
+    <div id="matter-list"></div>
+  </section>
+
+  <!-- ============ MATTER DETAIL ============ -->
+  <section class="view" id="view-matter" aria-label="Matter detail">
+    <div class="view-head"><button class="ghost-btn" id="matter-back">← Matters</button><h1 id="matter-detail-title">Matter</h1></div>
+    <div id="matter-detail"></div>
+  </section>
+
+  <!-- ============ CALENDAR ============ -->
+  <section class="view" id="view-calendar" aria-label="Calendar">
+    <div class="view-head"><h1 id="calendar-title">Calendar</h1>
+      <span class="sync-badge ok" id="sync-badge-cal" role="status">● Outlook connected · Google error</span>
+    </div>
+    <div class="chips">
+      <button class="chip active" data-calview="month">Month</button>
+      <button class="chip" data-calview="week">Week</button>
+      <button class="chip" data-calview="agenda">Agenda</button>
+      <button class="chip" data-calscope="mine">My deadlines only</button>
+      <button class="chip active" data-calscope="all">All dates</button>
+    </div>
+    <p class="hint" id="drag-hint">Drag a deadline to another day to reschedule — you'll see the recalculation first.</p>
+    <div id="calendar-body"></div>
+    <p class="hint" id="sync-sim-note">Simulated sync — no real calendar connection in this demo.</p>
+  </section>
+
+  <!-- ============ REPORTS ============ -->
+  <section class="view" id="view-reports" aria-label="Reports">
+    <div class="view-head"><h1 id="reports-title">Reports</h1></div>
+    <div class="report-grid" id="report-grid"></div>
+    <div class="card" id="partner-dashboard"></div>
+    <div id="firm-bi"></div>
+    <div class="card" id="audit-export-card">
+      <h2 id="audit-title">Audit export</h2>
+      <p id="audit-desc">Who created, changed, confirmed and completed each deadline, with timestamps, rule versions and verification stamps.</p>
+      <button class="primary-btn" id="audit-download">Export CSV</button>
+    </div>
+  </section>
+
+  <!-- ============ RULE CHANGE CENTRE ============ -->
+  <section class="view" id="view-rulechange" aria-label="Rule change centre">
+    <div class="view-head"><h1 id="rulechange-title">Rule change centre</h1></div>
+    <div id="rulechange-body"></div>
+  </section>
+
+  <!-- ============ IMPORT ============ -->
+  <section class="view" id="view-import" aria-label="Import">
+    <div class="view-head"><h1 id="import-title">Import from another tool</h1></div>
+    <div class="card">
+      <label><span id="lbl-import-source">Source</span>
+        <select id="import-source">
+          <option>CSV</option><option>Outlook</option><option>Clio</option>
+          <option>MyCase</option><option>PracticePanther</option><option>LawToolBox</option>
+        </select>
+      </label>
+      <label><span id="lbl-import-paste">Paste CSV (matter, deadline, due date, owner)</span>
+        <textarea id="import-paste" rows="4" placeholder="M-2026-0147, File responding factum, 2026-12-20, J. Patel"></textarea>
+      </label>
+      <div class="row-actions">
+        <button class="ghost-btn" id="import-sample">Load sample CSV</button>
+        <button class="primary-btn" id="import-dryrun">Dry run</button>
+      </div>
+      <div id="import-preview"></div>
+    </div>
+  </section>
+
+  <!-- ============ SETTINGS ============ -->
+  <section class="view" id="view-settings" aria-label="Settings">
+    <div class="view-head"><h1 id="settings-title">Settings</h1></div>
+    <div id="settings-body"></div>
+  </section>
+
+  <!-- ============ HISTORY ============ -->
+  <section class="view" id="view-history" aria-label="History">
+    <div class="view-head"><h1 id="history-title">History</h1></div>
+    <div id="history-list"></div>
+  </section>
+</main>
+
+<!-- Why this date? side panel -->
+<aside id="why-panel" class="why-panel hidden" aria-label="Why this date?" role="dialog" aria-modal="false">
+  <div class="why-head">
+    <h2 id="why-title">Why this date?</h2>
+    <button class="icon-btn" id="why-close" aria-label="Close">✕</button>
+  </div>
+  <div id="why-body"></div>
+</aside>
+
+<!-- Snooze sheet -->
+<div id="snooze-sheet" class="sheet hidden" role="dialog" aria-label="Snooze">
+  <h2 id="snooze-title">Snooze reminder</h2>
+  <p class="hint" id="snooze-note">Snoozing changes the reminder, never the due date.</p>
+  <label><span id="lbl-snooze-reason">Reason for snoozing (required)</span>
+    <input type="text" id="snooze-reason" placeholder="e.g. Waiting on client documents">
+  </label>
+  <label><span id="lbl-snooze-until">Remind me again</span><input type="date" id="snooze-until"></label>
+  <div class="row-actions">
+    <button class="primary-btn" id="snooze-save">Save snooze</button>
+    <button class="ghost-btn" id="snooze-cancel">Cancel</button>
+  </div>
+</div>
+
+<!-- Cascade preview modal -->
+<div id="cascade-modal" class="sheet hidden" role="dialog" aria-label="Cascade preview">
+  <h2 id="cascade-title">Cascade preview</h2>
+  <div id="cascade-body"></div>
+  <p class="hint" id="cascade-note">Owners of changed dates will be notified once, in a single message.</p>
+  <div class="row-actions">
+    <button class="primary-btn" id="cascade-confirm">Confirm change</button>
+    <button class="ghost-btn" id="cascade-cancel">Cancel</button>
+  </div>
+</div>
+
+<!-- Command bar -->
+<div id="cmdk" class="cmdk hidden" role="dialog" aria-label="Command bar">
+  <input type="text" id="cmdk-input" placeholder="Search matters, deadlines, actions…" aria-label="Search">
+  <div id="cmdk-results"></div>
+</div>
+
+<!-- Undo bar -->
+<div id="undo-bar" class="undo-bar hidden">
+  <span id="undo-text">Done.</span>
+  <button id="undo-btn">Undo</button>
+</div>
+
+<!-- Toast -->
+<div id="toast" class="toast hidden" role="status"></div>
+
+<!-- Setup modal (W1) -->
+<div id="setup-modal" class="sheet hidden" role="dialog" aria-label="Welcome">
+  <h2 id="setup-title">Welcome to DocketCA</h2>
+  <label><span id="lbl-setup-lang">Language</span>
+    <select id="setup-lang"><option value="en">English</option><option value="fr">Français</option></select>
+  </label>
+  <label><span id="lbl-setup-province">Province</span>
+    <select id="setup-province"><option value="ON">Ontario</option><option value="BC">British Columbia</option><option value="AB">Alberta</option><option value="FC">Federal Court</option></select>
+  </label>
+  <label><span id="lbl-setup-role">Your role</span>
+    <select id="setup-role"><option value="lawyer">Lawyer</option><option value="paralegal">Paralegal</option><option value="solo">Solo</option><option value="admin">Admin</option></select>
+  </label>
+  <label><span id="lbl-setup-start">Where do you want to start?</span>
+    <select id="setup-start"><option value="sample">Use a sample matter</option><option value="import">Import from another tool</option><option value="real">Add a real deadline</option></select>
+  </label>
+  <div class="row-actions">
+    <button class="primary-btn" id="setup-done">Start — first deadline in under 3 minutes</button>
+  </div>
+  <div id="setup-checklist" class="checklist"></div>
+</div>
+
+<nav id="bottom-nav" aria-label="Main mobile">
+  <button class="nav-btn active" data-view="today">Today</button>
+  <button class="nav-btn" data-view="matters">Matters</button>
+  <button class="nav-btn" data-view="calendar">Calendar</button>
+  <button class="nav-btn" data-view="reports">Reports</button>
+  <button class="nav-btn" data-view="settings">Settings</button>
+</nav>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

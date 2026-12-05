@@ -1,0 +1,1 @@
+{"description":"DocketCA — Canadian docketing platform prototype. Deadline engine, Today view, bilingual EN/FR. Free, browser-only, demo data.","name":"docketca","private":true,"scripts":{"deploy":"node scripts/deploy-vercel.mjs","live-probe":"node tests/live-probe.mjs","regression":"node tests/regression.mjs","test":"node tests/regression.mjs"},"type":"module","version":"1.0.0"}
