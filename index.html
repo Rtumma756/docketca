@@ -299,6 +299,17 @@
   </div>
 </div>
 
+<!-- Why this date? dialog over the rule-change reviewer: the same body
+     as the Today side panel, for the deadline under review. It never
+     navigates away, so the reviewer stays open behind it. -->
+<div id="why-dialog" class="sheet hidden" role="dialog" aria-label="Why this date?">
+  <div class="why-head">
+    <h2 id="why-dialog-title">Why this date?</h2>
+    <button class="icon-btn" id="why-dialog-close" aria-label="Close">✕</button>
+  </div>
+  <div id="why-dialog-body"></div>
+</div>
+
 <!-- New matter modal -->
 <div id="matter-modal" class="sheet hidden" role="dialog" aria-label="New matter">
   <h2 id="matter-form-title">New matter</h2>

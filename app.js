@@ -7,7 +7,7 @@ import { state, save, KEY } from "./state.js";
 import { $, esc, L, user, matter, deadline, todayISO, log, toast, confirmInApp, applyLang, fillProfileSwitcher, setupRoleToUserId, userRoleToSetupOption } from "./core.js";
 import { buildSeed } from "./seed.js";
 import { renderToday, selectDeadline, fillMatterSelects, openMatterForm, saveMatterForm, closeSnooze } from "./today.js";
-import { buildChartFlow, renderChart, renderReview, confirmChart, confirmReview, renderRuleChange, sampleCSV, runImportDryRun, confirmCascade } from "./review.js";
+import { buildChartFlow, renderChart, renderReview, confirmChart, confirmReview, renderRuleChange, openFirstRuleReview, sampleCSV, runImportDryRun, confirmCascade } from "./review.js";
 import { renderMatters, renderCalendar, renderReports, renderSettings, renderHistory, auditCSV, confirmDrag } from "./views.js";
 import { renderMatterDetail } from "./fin.js";
 
@@ -70,8 +70,30 @@ export function resetDemo() {
   localStorage.removeItem(KEY);
   state.S = buildSeed();
   save();
+  // Reset restores the FIRST-LOAD state, not just the seed data: the
+  // welcome sheet must reappear immediately (it used to need a reload,
+  // because render() never re-ran maybeSetup), the transient UI state
+  // (selection, review position, pending flows, filters, Why close)
+  // goes back to its first-load values, and any toast/undo bar left over
+  // from before the reset is dismissed.
   state.selectedDeadlineId = null;
+  state.rcReview = null;
+  state.pendingChart = null;
+  state.pendingCascade = null;
+  state.pendingDrag = null;
+  state.currentMatterId = null;
+  state.todayFilter = "everyone";
+  state.matterFilter = "";
+  state.snoozeTarget = null;
+  state.whyClosed = false;
+  state.view = "today";
+  clearTimeout(toast._t);
+  clearTimeout(showUndo._t);
+  $("toast").classList.add("hidden");
+  $("undo-bar").classList.add("hidden");
+  maybeSetup();
   render();
+  showStep(3);
 }
 
 // ---------- COMMAND BAR ----------
@@ -194,7 +216,7 @@ export function init() {
     });
   });
   $("matter-picker").addEventListener("change", (e) => { state.matterFilter = e.target.value; renderToday(); });
-  $("rule-change-open").addEventListener("click", () => showView("rulechange"));
+  $("rule-change-open").addEventListener("click", () => openFirstRuleReview());
   // Bulk bar
   $("bulk-done").addEventListener("click", () => toast(L("bulkDone") + " — " + L("reviewEach")));
   $("bulk-reassign").addEventListener("click", () => toast(L("bulkReassign") + " — " + L("reviewEach")));

@@ -30,6 +30,7 @@ export const state = {
   swipeTarget: null,
   snoozeTarget: null,
   currentMatterId: null,
+  whyClosed: false, // the Why panel, once closed by the user, stays closed until the user opens it again (a re-render must not reopen it)
 };
 
 function load() {

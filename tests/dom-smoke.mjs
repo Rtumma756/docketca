@@ -74,15 +74,18 @@ check("Today renders deadline rows", rows >= 5, `got ${rows}`);
 const overdue = await page.locator("h2:has-text('Overdue')").count();
 check("Overdue section present", overdue >= 1);
 check("Critical tag present (restrained: tag + edge only)", await page.locator(".tag.critical").count() >= 1);
-// Why panel visible beside the list on desktop.
-check("Why panel visible on Today", await page.locator("#why-panel:not(.hidden)").count() === 1);
+// Why panel hidden on Today until a user action (Dec 5 UAT): Today no
+// longer auto-selects a deadline and opens the panel on its own — no
+// dialog may open without a user action. A row click opens it.
+check("Why panel hidden on Today until a row is clicked", await page.locator("#why-panel.hidden").count() === 1);
+// Click a row -> Why panel opens, populated.
+await page.locator("#view-today .dl-row").first().click();
+await page.waitForTimeout(200);
+check("row click opens the Why panel", await page.locator("#why-panel:not(.hidden)").count() === 1);
 const whyText = (await page.locator("#why-body").innerText()).toLowerCase();
 for (const needle of ["trigger", "rule", "counting", "rule version", "verified by", "history"]) {
   check(`Why panel has "${needle}"`, whyText.includes(needle));
 }
-// Click a row -> Why panel updates.
-await page.locator("#view-today .dl-row").first().click();
-await page.waitForTimeout(200);
 check("row click keeps Why panel populated", (await page.locator("#why-body").innerText()).length > 100);
 
 // Log time is prominent on Today: the card + one-tap button, today's totals.
@@ -252,22 +255,24 @@ check("rule-change banner visible on Today", bannerVisible === 1);
 await page.click("#rule-change-open");
 await page.waitForTimeout(300);
 check("rule change centre opens", await page.locator("#view-rulechange.active").count() === 1);
-// "Review each" opens a per-item reviewer IN the centre (Dec 5 UAT: it
-// used to jump to Today and open the Why panel — a dead end with no
-// accept/reject, re-opening the same first item every time). The seeded
-// change has 1 affected item.
-await page.click(".rc-review");
-await page.waitForTimeout(300);
-check("Review each opens the per-item reviewer in the centre (stays put, no Today jump)", await page.locator("#view-rulechange.active").count() === 1 && (await page.locator(".rc-review-box").innerText()).includes("Reviewing 1 of 1"));
+// The banner says "Review each", so it opens the reviewer directly at
+// the first pending item (Dec 5 UAT: it used to only navigate, which read
+// as a dead first tap). The seeded change has 1 affected item.
+check("banner opens the per-item reviewer in the centre (stays put, no Today jump)", await page.locator("#view-rulechange.active").count() === 1 && (await page.locator(".rc-review-box").innerText()).includes("Reviewing 1 of 1"));
 check("reviewer shows the old → new date", (await page.locator(".rc-review-dates").innerText()).includes("→"));
-// The reviewer keeps a Why link for inspecting the deadline; coming back
-// re-opens the reviewer at the same item.
+// The reviewer keeps a Why link for inspecting the deadline: it opens a
+// Why dialog OVER the centre, for the deadline under review ("Firm rule:
+// internal file review" — the seeded change's one affected item), and
+// closing the dialog leaves the reviewer open behind it at the same item
+// (Dec 5 UAT: it used to jump to Today and show the deadline last
+// clicked there, losing the review context).
 await page.click(".rc-why");
 await page.waitForTimeout(300);
-check("reviewer Why link opens the Why panel on Today", await page.locator("#view-today.active").count() === 1 && await page.locator("#why-panel:not(.hidden)").count() === 1);
-await page.click("#rule-change-open");
+check("reviewer Why link opens the Why dialog over the centre (reviewer stays put)", await page.locator("#view-rulechange.active").count() === 1 && await page.locator("#why-dialog:not(.hidden)").count() === 1 && await page.locator(".rc-review-box").count() === 1);
+check("Why dialog shows the deadline under review, not the last-clicked row", (await page.locator("#why-dialog-body").innerText()).toLowerCase().includes("internal file review"));
+await page.click("#why-dialog-close");
 await page.waitForTimeout(300);
-check("returning to the centre re-opens the reviewer at the same item", await page.locator("#view-rulechange.active").count() === 1 && (await page.locator(".rc-review-box").innerText()).includes("Reviewing 1 of 1"));
+check("closing the Why dialog leaves the reviewer at the same item", await page.locator("#why-dialog.hidden").count() === 1 && await page.locator("#view-rulechange.active").count() === 1 && (await page.locator(".rc-review-box").innerText()).includes("Reviewing 1 of 1"));
 await page.click(".rc-accept-one");
 await page.waitForTimeout(300);
 check("accepting in the reviewer applies the new date and resolves the change", await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("docketca-v3")); const rc = s.ruleChanges[0]; const dl = s.deadlines.find((d) => d.id === rc.affected[0].deadlineId); return rc.status === "resolved" && rc.affected[0].accepted === true && dl.dateISO === rc.affected[0].newDateISO; }));
@@ -285,8 +290,7 @@ await page.click("#setup-done").catch(() => {});
 await page.waitForTimeout(300);
 await page.click("#rule-change-open");
 await page.waitForTimeout(300);
-await page.click(".rc-review");
-await page.waitForTimeout(300);
+// The banner opens the reviewer directly, so Keep old date is one click away.
 await page.click(".rc-keep-one");
 await page.waitForTimeout(300);
 check("keeping the old date leaves it unchanged and resolves the change", await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("docketca-v3")); const rc = s.ruleChanges.find((r) => r.id === "rc-smoke-keep"); const dl = s.deadlines.find((d) => d.id === rc.affected[0].deadlineId); return rc.status === "resolved" && rc.affected[0].accepted === false && dl.dateISO === rc.affected[0].oldDateISO; }));
@@ -297,6 +301,10 @@ await page.waitForTimeout(400);
 await page.click("#setup-done").catch(() => {});
 await page.waitForTimeout(300);
 await page.click("#rule-change-open");
+await page.waitForTimeout(300);
+// The banner opens the reviewer directly; Back to list returns to the
+// list branch, where Accept all lives.
+await page.click(".rc-back");
 await page.waitForTimeout(300);
 await page.click(".rc-accept-all");
 await page.waitForTimeout(300);
@@ -829,6 +837,12 @@ await page.waitForTimeout(300);
 await page.click("#confirm-ok");
 await page.waitForTimeout(400);
 check("confirming reset re-seeds the demo (no client updates, seeded matters back)", (await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("docketca-v3")); return s.clientUpdates.length === 0 && s.matters.length >= 3; })));
+// Reset restores the FIRST-LOAD state: the welcome sheet reappears
+// immediately, with no reload needed (Dec 5 UAT: it used to need one).
+check("reset brings the welcome sheet back immediately (no reload)", await page.locator("#setup-modal:not(.hidden)").count() === 1);
+await page.click("#setup-done");
+await page.waitForTimeout(400);
+check("completing setup after reset closes the sheet (lands on Add, by design)", await page.locator("#setup-modal.hidden").count() === 1 && await page.locator("#view-add.active").count() === 1);
 
 // "Review each" first tap (Dec 5 UAT): with the setup toast still up, a
 // raw coordinate tap on the button used to hit the toast and do nothing;
@@ -851,6 +865,12 @@ check("confirming reset re-seeds the demo (no client updates, seeded matters bac
   await p2.click("#rule-change-open");
   await p2.waitForTimeout(300);
   check("setup toast is still up when the centre opens (test precondition)", await p2.locator("#toast:not(.hidden)").count() === 1);
+  // The banner opens the reviewer directly; Back to list returns to the
+  // list branch, where the Review each button lives — still with the
+  // toast up (3.2 s), so the tap must reach the button through it.
+  await p2.click(".rc-back");
+  await p2.waitForTimeout(300);
+  check("setup toast is still up on the list branch (test precondition)", await p2.locator("#toast:not(.hidden)").count() === 1);
   const topEl = await p2.evaluate(() => {
     const b = document.querySelector(".rc-review").getBoundingClientRect();
     const el = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
@@ -926,6 +946,72 @@ async function setupAs(role, label) {
   await pg.waitForTimeout(300);
   check("Lawyer sees no Lawyer-only lock on Accept", await pg.locator(".tag.lawyer-only").count() === 0);
   check("no page errors in the Lawyer setup flow", errs.length === 0, errs.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+// "Review each" first tap, desktop (Dec 5 UAT): as Law Clerk the first
+// tap did nothing visible except make the "🔒 Lawyer only" pill appear
+// next to "Accept all"; the reviewer opened only on the second tap. As
+// Lawyer the banner "Review each" link likewise did not open on its
+// first tap (it scrolled to the section instead). The centre is now one
+// delegated listener on the persistent host, dispatching on pointerup,
+// so a re-render between pointerdown and click cannot swallow the tap —
+// and the banner opens the reviewer directly at the first pending item.
+{
+  const { pg, ctx, errs } = await setupAs("clerk", "clerk-first-tap");
+  await pg.click("#nav-today");
+  await pg.waitForTimeout(300);
+  await pg.click("#rule-change-open");
+  await pg.waitForTimeout(300);
+  // The banner opens the reviewer directly, and the lock pill is on the
+  // first paint of the centre (next to Accept new date in the reviewer).
+  check("Law Clerk: lock pill renders on the first paint of the centre", await pg.locator(".tag.lawyer-only").count() >= 1);
+  check("Law Clerk: banner first tap opens the reviewer", await pg.locator(".rc-review-box").count() === 1);
+  // Back to list: the list branch carries the pill next to Accept all,
+  // and the first click on Review each must open the reviewer.
+  await pg.click(".rc-back");
+  await pg.waitForTimeout(300);
+  check("Law Clerk: lock pill renders next to Accept all in the list", await pg.locator(".tag.lawyer-only").count() >= 1);
+  await pg.click(".rc-review");
+  await pg.waitForTimeout(300);
+  check("Law Clerk: first click on Review each opens the reviewer", await pg.locator(".rc-review-box").count() === 1);
+  check("no page errors in the Law Clerk first-tap flow", errs.length === 0, errs.slice(0, 2).join(" | "));
+  await ctx.close();
+  const l = await setupAs("lawyer", "lawyer-first-tap");
+  await l.pg.click("#nav-today");
+  await l.pg.waitForTimeout(300);
+  await l.pg.click("#rule-change-open");
+  await l.pg.waitForTimeout(300);
+  check("Lawyer: banner first tap opens the reviewer directly", await l.pg.locator(".rc-review-box").count() === 1);
+  check("Lawyer: no lock pill on Accept (unrestricted)", await l.pg.locator(".tag.lawyer-only").count() === 0);
+  check("no page errors in the Lawyer first-tap flow", l.errs.length === 0, l.errs.slice(0, 2).join(" | "));
+  await l.ctx.close();
+}
+// Mid-click re-render rescue (synthetic, Dec 5 probe): press the button,
+// force a re-render while the pointer is down, then release. On the old
+// per-button click listeners no click event ever fires after such a
+// re-render, so the reviewer stays closed; the delegated pointerup must
+// still open it. The re-render is a profile switch (Paralegal → Admin):
+// both are unrestricted, so the centre layout does not move and the
+// pointerup lands on the new button at the same coordinates — the
+// layout-preserving case the probe measured.
+{
+  const { pg, ctx, errs } = await setupAs("paralegal", "mid-click-rescue");
+  await pg.click("#nav-today");
+  await pg.waitForTimeout(300);
+  await pg.click("#rule-change-open");
+  await pg.waitForTimeout(300);
+  await pg.click(".rc-back");
+  await pg.waitForTimeout(300);
+  const box = await pg.locator(".rc-review").scrollIntoViewIfNeeded().then(() => pg.locator(".rc-review").boundingBox());
+  await pg.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await pg.mouse.down();
+  await pg.evaluate(() => { const s = document.querySelector("#profile-switcher"); s.value = "u-singh"; s.dispatchEvent(new Event("change")); });
+  await pg.waitForTimeout(100);
+  await pg.mouse.up();
+  await pg.waitForTimeout(300);
+  check("mid-click re-render still opens the reviewer (pointerup rescue)", await pg.locator(".rc-review-box").count() === 1);
+  check("no page errors in the mid-click rescue flow", errs.length === 0, errs.slice(0, 2).join(" | "));
   await ctx.close();
 }
 

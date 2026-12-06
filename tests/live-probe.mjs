@@ -102,5 +102,16 @@ check("core.js served translates the Law Clerk setup option", coreJs.includes('c
 // preselected to the active persona's role.
 check("core.js served maps setup roles to personas", coreJs.includes("SETUP_ROLE_TO_USER") && coreJs.includes('clerk: "u-nair"') && coreJs.includes('lawyer: "u-tremblay"') && coreJs.includes('solo: "u-tremblay"'));
 check("app.js served applies the setup role on completion", appJs.includes('setupRoleToUserId($("setup-role").value)') && appJs.includes("userRoleToSetupOption(cur.role)"));
+// Fix round (Dec 5 UAT of 57063a2 + cc7e2f9): first tap swallowing, reset
+// without the welcome sheet, reviewer Why showing the wrong deadline,
+// Why opening on its own. The new code must be in the served JS.
+check("review.js served delegates the centre on pointerup (mid-click re-render rescue)", reviewJs.includes("ensureRuleChangeDelegation") && reviewJs.includes('host.addEventListener("pointerup"') && reviewJs.includes("data-action=\"review\""));
+check("review.js served opens the reviewer from the banner", reviewJs.includes("export function openFirstRuleReview") && reviewJs.includes("state.rcReview = { rcId: rc.id, pos: 0 };"));
+check("review.js served opens the Why dialog for the deadline under review", reviewJs.includes("openWhyDialog(dl.id)"));
+check("app.js served restores the welcome sheet on reset", appJs.includes("maybeSetup();\n  render();\n  showStep(3);"));
+check("today.js served shares the Why body between panel and dialog", todayJs.includes("export function whyBodyHTML") && todayJs.includes("export function openWhyDialog"));
+check("today.js served no longer auto-selects a deadline for the Why panel", !todayJs.includes("const first = list.find((d) => statusOf(d) === \"Overdue\")"));
+check("today.js served keeps a closed Why panel closed", todayJs.includes("if (state.whyClosed) { panel.classList.add(\"hidden\"); return; }"));
+check("index.html served contains the Why dialog", home.text.includes('id="why-dialog"') && home.text.includes('id="why-dialog-body"'));
 console.log(`\nLive probe (${BASE}): ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

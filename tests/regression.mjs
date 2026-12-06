@@ -617,8 +617,10 @@ for (const jur of ["BC", "AB", "FC"]) {
   check("reviewer resolves the change when nothing is pending", appSrc.includes('rc.status = "resolved"; state.rcReview = null; toast(L("rcAllReviewed")'));
   // The resolve must be persisted: saving before the status assignment
   // used to leave status "open" in storage with every item decided
-  // (the change then counted as open forever in Reports).
-  const decideBody = appSrc.slice(appSrc.indexOf("const decideOne"), appSrc.indexOf('card.querySelector(".rc-accept-one")'));
+  // (the change then counted as open forever in Reports). decideOne is a
+  // module-level function now (the centre is delegated — see §32), so
+  // slice from its declaration to the next module function.
+  const decideBody = appSrc.slice(appSrc.indexOf("function decideOne"), appSrc.indexOf("function acceptAll"));
   check("reviewer saves after resolving, not before", decideBody.indexOf('rc.status = "resolved"') !== -1 && decideBody.indexOf('rc.status = "resolved"') < decideBody.indexOf("save()"));
   check("reviewer decisions are lawyer-only, like Accept all", appSrc.includes('blockIfLawyerOnly("acceptRuleChange", `rule change ${rc.id}'));
   check("clerk cannot decide a rule change (permission matrix)", canDo("Law Clerk", "acceptRuleChange") === false && canDo("Lawyer", "acceptRuleChange") === true && LAWYER_ONLY_ACTIONS.includes("acceptRuleChange"));
@@ -671,8 +673,9 @@ for (const jur of ["BC", "AB", "FC"]) {
   check("applyLang keeps the note honest if the language toggles mid-preview", appSrcFor("core.js").includes('state.pendingCascade && state.pendingCascade.rows.length === 0 ? L("cascadeNoChangeNote") : L("notifyOwners")'));
   // 3. First load: the welcome sheet (bottom sheet, up to 88vh, centred)
   // covered the sticky Why panel's left 46px (measured 46x361 px at
-  // desktop widths). The panel stays hidden until setup is done, then
-  // appears in its column with the first deadline.
+  // desktop widths). The panel stays hidden until setup is done. (It no
+  // longer auto-opens with the first deadline after setup — see §32.4:
+  // the panel opens only on a user action.)
   check("renderWhy hides the panel while setup is not done", appSrcFor("today.js").includes('if (!state.S.setupDone) { panel.classList.add("hidden"); return; }'));
 }
 // ---- 30. Undo writes a reversal to the audit trail (Dec 5 UAT of ab757b7) ----
@@ -730,6 +733,79 @@ for (const jur of ["BC", "AB", "FC"]) {
   check("setup done handler applies the chosen role", appSrc.includes('setupRoleToUserId($("setup-role").value)'));
   check("setup done handler only switches to a seeded user", appSrc.includes("state.S.users.some((u) => u.id === roleUserId)"));
   check("setup persona switch is logged in the audit trail", appSrc.includes("Switched profile to"));
+}
+// ---- 32. Rule-change centre first tap, reset-to-first-load, Why dialog, no auto-Why (Dec 5 UAT of 57063a2 + cc7e2f9) ----
+// 1. "Review each" first tap did nothing; the second tap opened the
+// reviewer — a SECOND mechanism after the toast-covering one (§29: the
+// toast already takes no pointer events). Root cause, proven in headless
+// probes: a re-render between pointerdown and click kills the click
+// event entirely — the pointerup still reaches the host, but no click is
+// ever dispatched. The lock pill was not visible on the first paint of
+// the centre either: the first tap triggered a re-render that replaced
+// the button mid-click, so the handler never fired. The centre is now
+// one delegated listener on the persistent #rulechange-body host: presses
+// dispatch on pointerup (the rescue path — it fires for every real tap,
+// and a drag-off releases over a different element, so it does not fire),
+// and the click handler only covers activation without a pointer
+// (keyboard, screen reader, programmatic .click()), ignoring a click the
+// pointerup already handled. Buttons carry data-action / data-rcid and
+// the handler looks the change up from state at click time, so no stale
+// closure can act on a replaced button.
+{
+  const reviewSrc = appSrcFor("review.js");
+  const todaySrc = appSrcFor("today.js");
+  const appSrc = appSrcFor("app.js");
+  check("centre buttons carry data-action and data-rcid", reviewSrc.includes('data-action="accept-one"') && reviewSrc.includes('data-action="keep-one"') && reviewSrc.includes('data-action="why"') && reviewSrc.includes('data-action="back"') && reviewSrc.includes('data-action="review"') && reviewSrc.includes('data-action="accept-all"'));
+  check("centre uses one delegated listener on the persistent host", reviewSrc.includes("ensureRuleChangeDelegation()") && reviewSrc.includes('const host = $("rulechange-body")'));
+  check("delegation dispatches on pointerup (mid-click re-render rescue)", reviewSrc.includes('host.addEventListener("pointerup"'));
+  check("delegation records the press on pointerdown", reviewSrc.includes('host.addEventListener("pointerdown"'));
+  check("delegation cancels a press released over a different element", reviewSrc.includes('if (!btn || btn.dataset.action !== press.action || btn.dataset.rcid !== press.rcid) return;'));
+  check("delegation clears a press on pointercancel", reviewSrc.includes('host.addEventListener("pointercancel"'));
+  check("delegation dedupes a click the pointerup already handled", reviewSrc.includes("host._handled"));
+  check("delegation is attached once (guard flag)", reviewSrc.includes("host._rcDelegated"));
+  check("centre no longer attaches per-button listeners", !reviewSrc.includes('.querySelector(".rc-accept-one").addEventListener') && !reviewSrc.includes('.querySelector(".rc-review").addEventListener') && !reviewSrc.includes('.querySelector(".rc-why").addEventListener'));
+  check("dispatch looks the change up from state at click time", reviewSrc.includes("state.S.ruleChanges.find((r) => r.id === rcid)"));
+  check("review item is looked up fresh at click time, not closed over", reviewSrc.includes("function currentReviewItem(rc)"));
+  // The Today banner says "Review each", so tapping it reviews: it used
+  // to only navigate, which read as a dead first tap — the reviewer never
+  // opened (Dec 5 UAT).
+  check("banner opens the reviewer at the first pending item", reviewSrc.includes("export function openFirstRuleReview") && reviewSrc.includes("state.rcReview = { rcId: rc.id, pos: 0 };") && appSrc.includes("openFirstRuleReview()"));
+  check("banner no longer only navigates to the centre", !appSrc.includes('$("rule-change-open").addEventListener("click", () => showView("rulechange"))'));
+  // 2. Reset demo returned to the seeded data but the welcome sheet did
+  // not appear until reload — resetDemo re-seeded and rendered but never
+  // re-ran maybeSetup(), and left the transient UI state stale. Reset now
+  // restores the first-load state: sheet included, no reload needed.
+  check("resetDemo re-runs maybeSetup", appSrc.includes("maybeSetup();\n  render();\n  showStep(3);"));
+  check("resetDemo clears the transient UI state", appSrc.includes("state.rcReview = null;") && appSrc.includes("state.pendingChart = null;") && appSrc.includes("state.pendingCascade = null;") && appSrc.includes("state.pendingDrag = null;") && appSrc.includes("state.currentMatterId = null;") && appSrc.includes('state.todayFilter = "everyone";') && appSrc.includes("state.whyClosed = false;"));
+  check("resetDemo dismisses a leftover toast / undo bar", appSrc.includes('$("toast").classList.add("hidden")') && appSrc.includes('$("undo-bar").classList.add("hidden")'));
+  // 3. The reviewer's "Why this date?" showed the deadline last clicked
+  // on Today, not the deadline under review — the panel reads
+  // selectedDeadlineId, which follows the last row clicked. The reviewer
+  // now opens a real Why dialog (modal, same .sheet pattern as the
+  // cascade modal) that takes the deadline explicitly and never navigates,
+  // so the reviewer stays open behind it at the same item.
+  check("reviewer Why opens a dialog for the deadline under review", reviewSrc.includes("openWhyDialog(dl.id)") && !reviewSrc.includes('selectDeadline(dl.id); showView("today")'));
+  check("Why dialog takes the deadline explicitly", todaySrc.includes("export function openWhyDialog(dlId)") && todaySrc.includes("const dl = deadline(dlId);"));
+  check("Why dialog never navigates to Today on open (reviewer stays open behind)", todaySrc.includes("export function openWhyDialog") && !todaySrc.slice(todaySrc.indexOf("export function openWhyDialog"), todaySrc.indexOf("export function closeWhyDialog")).includes('showView("today")') && !todaySrc.slice(todaySrc.indexOf("export function openWhyDialog"), todaySrc.indexOf("export function closeWhyDialog")).includes("selectDeadline("));
+  check("Why dialog shares the panel body builder", todaySrc.includes("export function whyBodyHTML(dl, { showRuleBanner = true } = {})") && todaySrc.includes("whyBodyHTML(dl, { showRuleBanner: false })"));
+  check("Why body is wired per container by class, never by global id", todaySrc.includes('root.querySelector(".why-verify")') && todaySrc.includes('root.querySelector(".why-history")') && todaySrc.includes('root.querySelector(".why-report")') && !todaySrc.includes('id="why-verify"') && !todaySrc.includes('id="why-history"') && !todaySrc.includes('id="why-report"'));
+  check("Why dialog omits the rule-change banner", todaySrc.includes("showRuleBanner && rc ?"));
+  check("Why dialog has a close button and a close function", todaySrc.includes("export function closeWhyDialog()") && todaySrc.includes('$("why-dialog-close").onclick = () => closeWhyDialog();'));
+  check("Why dialog markup exists in index.html", fs.readFileSync(new URL("../index.html", import.meta.url), "utf-8").includes('id="why-dialog"') && fs.readFileSync(new URL("../index.html", import.meta.url), "utf-8").includes('id="why-dialog-body"'));
+  check("dialog Verify re-renders the dialog body after verifying", todaySrc.includes("onVerified: () => { if (whyDialogId) openWhyDialog(whyDialogId); }"));
+  check("dialog History closes the dialog then navigates", todaySrc.includes("onHistory: () => { closeWhyDialog(); showView(\"history\"); }"));
+  // 4. A "Why this date?" dialog opened spontaneously on load: Today
+  // auto-selected the first overdue/critical/item deadline and rendered
+  // the panel on every load with no user action. There is no
+  // default-selection any more, and a panel the user closed stays closed
+  // until the user opens it again (state.whyClosed, cleared by an
+  // explicit open). No dialog may open without a user action.
+  check("Today no longer auto-selects a deadline for the Why panel", !todaySrc.includes("const first = list.find((d) => statusOf(d) === \"Overdue\")"));
+  check("Today clears only a stale selection, never replaces it", todaySrc.includes("if (state.selectedDeadlineId && !deadline(state.selectedDeadlineId)) state.selectedDeadlineId = null;"));
+  check("closing the Why panel sticks until the next explicit open", todaySrc.includes("if (state.whyClosed) { panel.classList.add(\"hidden\"); return; }") && todaySrc.includes("state.whyClosed = true; panel.classList.add(\"hidden\");"));
+  check("an explicit open clears the closed flag", todaySrc.includes("state.whyClosed = false; // an explicit open beats an earlier close") && reviewSrc.includes("state.whyClosed = false; // an explicit Why link beats an earlier close"));
+  check("whyClosed is declared in the transient state", appSrcFor("state.js").includes("whyClosed: false"));
+  check("whyClosed is reset by Reset demo", appSrc.includes("state.whyClosed = false;"));
 }
 // ---- 18. Syntax: all JS files parse ----
 for (const f of ["rules.js", "i18n.js", "seed.js", "finance.js", "state.js", "core.js", "today.js", "review.js", "views.js", "app.js", "fin.js", "permissions.js"]) {

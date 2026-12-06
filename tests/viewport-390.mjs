@@ -55,9 +55,14 @@ const clipped = async (name, selector) => {
   check(`390px ${name}: no clipped text`, bad.length === 0, bad.join(" | "));
 };
 
-// Step 3 — Today (list + Why panel stacked).
+// Step 3 — Today (list + Why panel stacked). The panel opens only on a
+// row click now (Dec 5 UAT: no dialog may open without a user action), so
+// open it first — otherwise the .why-name clipping check would match
+// nothing and pass vacuously.
 await page.evaluate(() => document.querySelector('[data-step="3"]').click());
 await page.waitForTimeout(400);
+await page.locator("#view-today .dl-row").first().click();
+await page.waitForTimeout(300);
 await overflow("Today");
 await clipped("Today rows", ".dl-row .dl-name, .why-name");
 check("390px Today: Log time button present", (await page.locator("#today-log-btn").count()) === 1);

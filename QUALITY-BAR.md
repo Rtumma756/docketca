@@ -37,6 +37,10 @@ live probe green against the deployed site (suite counts include the
 Dec 5 tiny-nits checks that landed in the same tree). The Dec 5
 undo-audit follow-up (regression §30, smoke Timeline checks) brings the
 counts to regression 359/359, DOM smoke 199/199, 390px sweep 32/32.
+The Dec 5 first-tap / reset / reviewer-Why / no-auto-Why round
+(regression §32, smoke first-tap + mid-click-rescue + Why-dialog +
+reset-sheet checks) brings the counts to regression 402/402, DOM smoke
+224/224, 390px sweep 32/32.
 
 ## Standing rules (user-set)
 
@@ -396,14 +400,16 @@ counts to regression 359/359, DOM smoke 199/199, 390px sweep 32/32.
     resolves; it no longer jumps to the Why panel, which has no
     accept/reject, so every tap re-opened the same first item and
     nothing was ever decided. Accept and Keep are both lawyer-only,
-    like Accept all; the Why panel stays reachable from the reviewer
-    for inspection, and returning re-opens the reviewer at the same
-    item. (b) Confirming an unchanged trigger date writes no "Trigger
+    like Accept all; the reviewer's "Why this date?" opens a Why dialog
+    over the centre for the deadline under review (the panel's body,
+    shared by one builder) and closing it leaves the reviewer open
+    behind at the same item — it used to jump to Today and show the
+    deadline last clicked there. (b) Confirming an unchanged trigger date writes no "Trigger
     date moved" line. (c) Discard sheet names what is discarded:
     "Discard this review? The {n} proposed dates will not be
     applied." (d) Send sheet reads "Send this update to the client?
     Lawyer approval required." EN + FR. Regression section 28 + DOM
-    smoke (reviewer accept / keep / accept-all end-to-end, Why link
+    smoke (reviewer accept / keep / accept-all end-to-end, Why dialog
     round-trip) + live probe.
 51. Undo writes a reversal to the audit trail (Dec 5 UAT of ab757b7):
     marking a deadline Done then Undo used to leave the matter Timeline
@@ -445,6 +451,51 @@ counts to regression 359/359, DOM smoke 199/199, 390px sweep 32/32.
     actions; a Lawyer does not). Regression section 31 + DOM smoke
     (preselect, untouched-keeps-default, clerk and lawyer setup flows
     end-to-end with the lock check) + live probe.
+54. Rule-change centre first tap, reset-to-first-load, reviewer Why
+    dialog, no auto-Why (Dec 5 UAT of 57063a2 + cc7e2f9): (a) "Review
+    each" first tap did nothing; the second tap opened the reviewer —
+    a second mechanism after the toast-covering one (§29: the toast
+    already takes no pointer events). Root cause, proven in headless
+    probes: a re-render between pointerdown and click kills the click
+    event entirely — the pointerup still reaches the host, but no
+    click is ever dispatched. The centre is now one delegated listener
+    on the persistent #rulechange-body host: presses dispatch on
+    pointerup (the rescue path — it fires for every real tap, and a
+    drag-off releases over a different element, so it does not fire),
+    and the click handler only covers activation without a pointer
+    (keyboard, screen reader, programmatic .click()), ignoring a
+    click the pointerup already handled. Buttons carry data-action /
+    data-rcid and the handler looks the change up from state at click
+    time, so no stale closure can act on a replaced button. The
+    "🔒 Lawyer only" pill renders on the first paint of the centre.
+    The Today banner's "Review each" now opens the reviewer directly
+    at the first pending item — it used to only navigate, which read
+    as a dead first tap. (b) Reset demo returned to the seeded data
+    but the welcome sheet did not appear until reload — resetDemo
+    re-seeded and rendered but never re-ran maybeSetup(), and left
+    the transient UI state stale. Reset now restores the first-load
+    state immediately: the welcome sheet reappears, the selection /
+    review position / pending flows / filters / Why close all go back
+    to first-load values, and any leftover toast / undo bar is
+    dismissed. (c) The reviewer's "Why this date?" showed the
+    deadline last clicked on Today, not the deadline under review —
+    the panel reads selectedDeadlineId. The reviewer now opens a real
+    Why dialog (modal, same .sheet pattern as the cascade modal) that
+    takes the deadline explicitly and never navigates, so the reviewer
+    stays open behind it at the same item; the dialog shares the
+    panel's body builder, wired per container by class, and omits the
+    rule-change banner. (d) A "Why this date?" dialog opened
+    spontaneously on load: Today auto-selected the first overdue /
+    critical / item deadline and rendered the panel on every load with
+    no user action. There is no default-selection any more — Today
+    clears only a stale selection — and a panel the user closed stays
+    closed (state.whyClosed, cleared by an explicit open) until the
+    user opens it again. No dialog may open without a user action.
+    Regression section 32 + DOM smoke (Why hidden until a row click,
+    Why dialog shows the deadline under review and closes back to the
+    reviewer, reset brings the sheet back immediately, desktop first
+    taps for Law Clerk and Lawyer, synthetic mid-click re-render
+    rescue) + live probe.
 
 ## UAT checklist (live browser, as a user — Dec 5, 2026)
 

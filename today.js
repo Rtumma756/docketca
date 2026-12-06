@@ -125,11 +125,12 @@ export function renderToday() {
   const open = state.S.ruleChanges.filter((r) => r.status === "open" && r.affected.some((a) => a.accepted === null));
   $("rule-change-banner").classList.toggle("hidden", !open.length);
   if (open.length) $("rule-change-text").textContent = L("ruleChangeBanner");
-  // Default selection for the Why panel: first overdue, else first critical, else first item.
-  if (!state.selectedDeadlineId || !deadline(state.selectedDeadlineId)) {
-    const first = list.find((d) => statusOf(d) === "Overdue") || list.find((d) => d.critical) || list[0];
-    if (first) state.selectedDeadlineId = first.id;
-  }
+  // No auto-selection: the Why panel opens only on a user action (a row
+  // click, a Why link, the banner). A first load / post-setup Today used
+  // to pre-select the first overdue deadline and open the panel on its
+  // own — a dialog opening without a user action (Dec 5 UAT). A stale
+  // selection (deadline gone) is cleared, never replaced.
+  if (state.selectedDeadlineId && !deadline(state.selectedDeadlineId)) state.selectedDeadlineId = null;
   renderWhy();
 }
 
@@ -142,6 +143,7 @@ export function renderSyncBadges() {
 
 export function selectDeadline(id) {
   state.selectedDeadlineId = id;
+  state.whyClosed = false; // an explicit open beats an earlier close
   renderWhy();
   document.querySelectorAll(".dl-row").forEach((r) => r.style.outline = r.dataset.id === id ? "2px solid var(--blue)" : "");
   if (window.innerWidth <= 900) $("why-panel").scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -193,20 +195,13 @@ export function displaySteps(dl, m) {
   return { steps: dl.steps || [], holidaysSkipped: dl.holidaysSkipped || [] };
 }
 
-export function renderWhy() {
-  const panel = $("why-panel");
-  const slot = $("why-slot");
-  if (slot && panel.parentElement !== slot) slot.appendChild(panel);
-  // First load: the welcome sheet is up (a bottom sheet, up to 88vh tall,
-  // centred) while Today already selects the first deadline and shows the
-  // panel — the sheet's right edge covers the sticky panel's left 46px
-  // (measured 46x361 px at desktop widths). Keep the panel hidden until
-  // setup is done; it appears in its column with the first deadline the
-  // moment the sheet is dismissed, exactly as designed.
-  if (!state.S.setupDone) { panel.classList.add("hidden"); return; }
-  const dl = deadline(state.selectedDeadlineId);
-  if (!dl) { panel.classList.add("hidden"); return; }
-  panel.classList.remove("hidden");
+// The Why body (name, due, counting, history, actions) is shared by the
+// Today side panel and the Why dialog over the rule-change reviewer —
+// one builder, wired per container by class, never by global id, so the
+// two copies can never clash. The dialog omits the rule-change banner:
+// it opens from the rule-change review, so a banner pointing back to the
+// centre would be pointless.
+export function whyBodyHTML(dl, { showRuleBanner = true } = {}) {
   const m = matter(dl.matterId);
   const st = statusOf(dl);
   const name = state.S.lang === "fr" ? dl.nameFr : dl.name;
@@ -215,8 +210,7 @@ export function renderWhy() {
   const steps = (disp.steps || []).map((s) => `<li>${esc(s)}</li>`).join("");
   const skipped = (disp.holidaysSkipped || []).map((h) => `${esc(h.name)} (${esc(h.date)})`).join(", ") || "—";
   const rc = state.S.ruleChanges.find((r) => r.status === "open" && r.affected.some((a) => a.deadlineId === dl.id && a.accepted === null));
-  $("why-title").textContent = L("whyDate");
-  $("why-body").innerHTML = `
+  return `
     <div class="why-name">${esc(name)}</div>
     <div class="why-due ${st === "Overdue" ? "" : "ok"}">${esc(plainDue(parseISO(dl.dateISO), new Date(), state.S.lang))}${st === "Overdue" ? ` (${esc(L("statusOverdue"))})` : ""}</div>
     <div class="why-rows">
@@ -230,17 +224,75 @@ export function renderWhy() {
     </div>
     <div class="verify-history"><strong>${esc(L("history"))}</strong><ul>${hist || `<li>—</li>`}</ul></div>
     <div class="why-actions">
-      <button class="primary-btn" id="why-verify">✓ ${esc(L("verify"))}</button>${dl.critical ? lawyerOnlyTag() : ""}
-      <button class="ghost-btn" id="why-history">${esc(L("history"))}</button>
-      <button class="ghost-btn" id="why-report">${esc(L("reportProblem"))}</button>
+      <button class="primary-btn why-verify">✓ ${esc(L("verify"))}</button>${dl.critical ? lawyerOnlyTag() : ""}
+      <button class="ghost-btn why-history">${esc(L("history"))}</button>
+      <button class="ghost-btn why-report">${esc(L("reportProblem"))}</button>
     </div>
-    ${rc ? `<div class="mini-banner" id="why-rule-banner">⚠ ${esc(L("ruleChangeBanner"))}</div>` : ""}`;
-  $("why-close").onclick = () => panel.classList.add("hidden");
-  $("why-verify").onclick = () => verifyDeadline(dl.id);
-  $("why-history").onclick = () => showView("history");
-  $("why-report").onclick = () => { log(`Rule problem reported for “${name}” — sent to rules team`, dl.matterId); toast(L("reportProblem") + " — logged."); };
-  const rb = $("why-rule-banner");
+    ${showRuleBanner && rc ? `<div class="mini-banner why-rule-banner">⚠ ${esc(L("ruleChangeBanner"))}</div>` : ""}`;
+}
+
+export function wireWhyActions(root, dl, { onVerified, onHistory } = {}) {
+  const name = state.S.lang === "fr" ? dl.nameFr : dl.name;
+  root.querySelector(".why-verify").onclick = () => {
+    verifyDeadline(dl.id);
+    if (onVerified) onVerified();
+  };
+  root.querySelector(".why-history").onclick = () => {
+    if (onHistory) onHistory();
+    else showView("history");
+  };
+  root.querySelector(".why-report").onclick = () => { log(`Rule problem reported for “${name}” — sent to rules team`, dl.matterId); toast(L("reportProblem") + " — logged."); };
+  const rb = root.querySelector(".why-rule-banner");
   if (rb) rb.onclick = () => showView("rulechange");
+}
+
+export function renderWhy() {
+  const panel = $("why-panel");
+  const slot = $("why-slot");
+  if (slot && panel.parentElement !== slot) slot.appendChild(panel);
+  // First load: the welcome sheet is up (a bottom sheet, up to 88vh tall,
+  // centred) while the panel would sit in its column — the sheet's right
+  // edge covers the sticky panel's left 46px (measured 46x361 px at
+  // desktop widths). Keep the panel hidden until setup is done; after
+  // that it opens only on a user action (a row click, a Why link), never
+  // on its own (Dec 5 UAT: no dialog may open without a user action).
+  if (!state.S.setupDone) { panel.classList.add("hidden"); return; }
+  // The panel opens only on a user action. Closing it sticks until the
+  // user opens it again — a re-render must not reopen a panel the user
+  // just closed (Dec 5 UAT: no dialog may open without a user action).
+  if (state.whyClosed) { panel.classList.add("hidden"); return; }
+  const dl = deadline(state.selectedDeadlineId);
+  if (!dl) { panel.classList.add("hidden"); return; }
+  panel.classList.remove("hidden");
+  $("why-title").textContent = L("whyDate");
+  const body = $("why-body");
+  body.innerHTML = whyBodyHTML(dl);
+  wireWhyActions(body, dl);
+  $("why-close").onclick = () => { state.whyClosed = true; panel.classList.add("hidden"); };
+}
+
+// The Why dialog over the rule-change reviewer: the same body as the
+// panel, for the deadline passed in explicitly — it never reads
+// selectedDeadlineId, so it cannot show the deadline last clicked on
+// Today, and it never navigates, so the reviewer stays open behind it.
+let whyDialogId = null;
+export function openWhyDialog(dlId) {
+  const dl = deadline(dlId);
+  if (!dl) return;
+  whyDialogId = dlId;
+  $("why-dialog-title").textContent = L("whyDate");
+  $("why-dialog-close").onclick = () => closeWhyDialog();
+  const body = $("why-dialog-body");
+  body.innerHTML = whyBodyHTML(dl, { showRuleBanner: false });
+  wireWhyActions(body, dl, {
+    onVerified: () => { if (whyDialogId) openWhyDialog(whyDialogId); },
+    onHistory: () => { closeWhyDialog(); showView("history"); },
+  });
+  $("why-dialog").classList.remove("hidden");
+}
+export function closeWhyDialog() {
+  $("why-dialog").classList.add("hidden");
+  whyDialogId = null;
 }
 
 export function verifyDeadline(id) {

@@ -6,7 +6,7 @@
 import { state, save } from "./state.js";
 import { $, esc, L, user, matter, deadline, todayISO, log, toast, blockIfLawyerOnly, lawyerOnlyTag } from "./core.js";
 import { buildChart, RULE_SETS, cascadeRows, computeDeadline, computeDaysBefore, parseISO, fmtDateShort, iso, addCalDays, DEMO_NOTICE } from "./rules.js";
-import { selectDeadline, renderWhy } from "./today.js";
+import { renderWhy, openWhyDialog } from "./today.js";
 import { showView, showStep, showUndo, render } from "./app.js";
 
 
@@ -61,6 +61,7 @@ export function renderWhyForItem(item) {
   const keep = state.selectedDeadlineId;
   state.S.deadlines.push(fake);
   state.selectedDeadlineId = "preview";
+  state.whyClosed = false; // an explicit Why link beats an earlier close
   renderWhy();
   state.S.deadlines = state.S.deadlines.filter((d) => d.id !== "preview");
   state.selectedDeadlineId = keep;
@@ -281,10 +282,27 @@ export function confirmReview() {
 // to Today and open the Why panel for the first pending deadline — a dead
 // end, because the Why panel has no accept/reject for a rule change, and
 // every tap re-opened the same first item (nothing was ever decided).
-// The Why panel is still reachable from the reviewer ("Why this date?")
-// for inspecting the full counting behind the deadline; coming back
-// re-opens the reviewer at the same item (state.rcReview is shared state).
+// The Why dialog is reachable from the reviewer ("Why this date?") for
+// inspecting the full counting behind the deadline — it opens OVER the
+// centre, so the reviewer stays open behind it at the same item, and it
+// takes the deadline explicitly, so it cannot show the deadline the user
+// last clicked on Today (Dec 5 UAT: it showed "Serve statement of
+// defence" instead of the deadline under review).
+//
+// Centre buttons are handled by ONE delegated listener on the persistent
+// #rulechange-body host (ensureRuleChangeDelegation, below) — never
+// per-button listeners. renderRuleChange rebuilds the whole centre on
+// every render, so a button's own listener dies with it, and a re-render
+// between pointerdown and click kills the click event entirely (measured
+// Dec 5: after a mid-click re-render the pointerup still reaches the
+// host but no click is ever dispatched, so the first tap does nothing
+// and only the second tap — after the re-render settles — works).
+// The delegated pointerup rescues exactly that case; the delegated click
+// covers activation without a pointer (keyboard, screen reader,
+// programmatic .click()) and ignores a click the pointerup already
+// handled.
 export function renderRuleChange() {
+  ensureRuleChangeDelegation();
   const host = $("rulechange-body");
   host.innerHTML = "";
   for (const rc of state.S.ruleChanges) {
@@ -309,66 +327,128 @@ export function renderRuleChange() {
         <div class="rc-review-dates">${esc(item.oldDateISO)} → <strong>${esc(item.newDateISO)}</strong></div>
         <p class="hint">${esc(state.S.lang === "fr" ? rc.summaryFr : rc.summary)}</p>
         <div class="row-actions">
-          <button class="primary-btn rc-accept-one">${esc(L("rcAcceptNew"))}</button>${lawyerOnlyTag()}
-          <button class="ghost-btn rc-keep-one">${esc(L("rcKeepOld"))}</button>
-          <button class="link-btn rc-why">${esc(L("whyDate"))}</button>
-          <button class="link-btn rc-back">${esc(L("rcBackToList"))}</button>
+          <button class="primary-btn rc-accept-one" data-action="accept-one" data-rcid="${rc.id}">${esc(L("rcAcceptNew"))}</button>${lawyerOnlyTag()}
+          <button class="ghost-btn rc-keep-one" data-action="keep-one" data-rcid="${rc.id}">${esc(L("rcKeepOld"))}</button>
+          <button class="link-btn rc-why" data-action="why" data-rcid="${rc.id}">${esc(L("whyDate"))}</button>
+          <button class="link-btn rc-back" data-action="back" data-rcid="${rc.id}">${esc(L("rcBackToList"))}</button>
         </div>
       </div>` : `
       <table><thead><tr><th>${esc(L("fileServed"))}</th><th>${esc(L("oldDate"))}</th><th>${esc(L("newDate"))}</th><th></th></tr></thead><tbody>${rows}</tbody></table>
       <div class="row-actions">
-        ${pending.length ? `<button class="primary-btn rc-accept-all">${esc(L("acceptAll"))}</button>${lawyerOnlyTag()}
-        <button class="ghost-btn rc-review">${esc(L("reviewEach"))}</button>` : `<span class="hint">✓ ${esc(L("rcAllReviewed"))}</span>`}
+        ${pending.length ? `<button class="primary-btn rc-accept-all" data-action="accept-all" data-rcid="${rc.id}">${esc(L("acceptAll"))}</button>${lawyerOnlyTag()}
+        <button class="ghost-btn rc-review" data-action="review" data-rcid="${rc.id}">${esc(L("reviewEach"))}</button>` : `<span class="hint">✓ ${esc(L("rcAllReviewed"))}</span>`}
       </div>`}`;
-    if (reviewing) {
-      const decideOne = (accept) => {
-        // Deciding a rule change is lawyer-only, same as Accept all.
-        if (blockIfLawyerOnly("acceptRuleChange", `rule change ${rc.id} — ${dl ? dl.name : item.deadlineId}`)) return;
-        const d = deadline(item.deadlineId);
-        if (accept) {
-          item.accepted = true;
-          if (d) { d.dateISO = item.newDateISO; d.reviewNeeded = false; d.history.push({ at: todayISO(), by: state.S.currentUserId, what: `Rule change accepted: ${item.oldDateISO} → ${item.newDateISO}` }); }
-          log(`Rule change ${rc.id}: accepted new date for “${d ? d.name : item.deadlineId}” (${item.oldDateISO} → ${item.newDateISO})`);
-        } else {
-          item.accepted = false;
-          if (d) d.history.push({ at: todayISO(), by: state.S.currentUserId, what: `Rule change declined: kept ${item.oldDateISO}` });
-          log(`Rule change ${rc.id}: kept old date for “${d ? d.name : item.deadlineId}” (${item.oldDateISO})`);
-        }
-        // Save AFTER the status/position are settled: saving before the
-        // resolve below used to persist status "open" with every item
-        // decided, so the change counted as open forever (Reports card).
-        const left = rc.affected.filter((a) => a.accepted === null);
-        if (!left.length) { rc.status = "resolved"; state.rcReview = null; toast(L("rcAllReviewed") + " ✓"); }
-        else { state.rcReview.pos = Math.min(state.rcReview.pos, left.length - 1); toast((accept ? L("rcAcceptNew") : L("rcKeepOld")) + " ✓"); }
-        save();
-        render();
-      };
-      card.querySelector(".rc-accept-one").addEventListener("click", () => decideOne(true));
-      card.querySelector(".rc-keep-one").addEventListener("click", () => decideOne(false));
-      card.querySelector(".rc-why").addEventListener("click", () => { selectDeadline(dl.id); showView("today"); });
-      card.querySelector(".rc-back").addEventListener("click", () => { state.rcReview = null; render(); });
-      host.appendChild(card);
-      continue;
-    }
-    card.querySelector(".rc-accept-all")?.addEventListener("click", () => {
-      // Rule sets are lawyer-reviewed — accepting a rule change is lawyer-only.
-      if (blockIfLawyerOnly("acceptRuleChange", `accept rule change ${rc.id}`)) return;
-      for (const a of rc.affected) {
-        if (a.accepted !== null) continue;
-        a.accepted = true;
-        const d = deadline(a.deadlineId);
-        if (d) { d.dateISO = a.newDateISO; d.reviewNeeded = false; d.history.push({ at: todayISO(), by: state.S.currentUserId, what: `Rule change accepted: ${a.oldDateISO} → ${a.newDateISO}` }); }
-      }
-      rc.status = "resolved";
-      save();
-      log(`Rule change ${rc.id} accepted for ${rc.affected.length} deadline(s)`);
-      toast(L("acceptAll") + " ✓");
-      render();
-    });
-    card.querySelector(".rc-review")?.addEventListener("click", () => { state.rcReview = { rcId: rc.id, pos: 0 }; render(); });
     host.appendChild(card);
   }
   if (!state.S.ruleChanges.length) host.innerHTML = `<p class="hint">${esc(L("nothingDue"))}</p>`;
+}
+
+// The item currently under review for a change, looked up fresh at click
+// time from shared state — never closed over from a render, so a
+// re-render between press and dispatch cannot act on a stale item.
+function currentReviewItem(rc) {
+  const pending = rc.affected.filter((a) => a.accepted === null);
+  if (!state.rcReview || state.rcReview.rcId !== rc.id || !pending.length) return null;
+  return pending[Math.min(state.rcReview.pos, pending.length - 1)];
+}
+
+function decideOne(rc, accept) {
+  const item = currentReviewItem(rc);
+  if (!item) return;
+  // Deciding a rule change is lawyer-only, same as Accept all.
+  if (blockIfLawyerOnly("acceptRuleChange", `rule change ${rc.id} — ${item.deadlineId}`)) return;
+  const d = deadline(item.deadlineId);
+  if (accept) {
+    item.accepted = true;
+    if (d) { d.dateISO = item.newDateISO; d.reviewNeeded = false; d.history.push({ at: todayISO(), by: state.S.currentUserId, what: `Rule change accepted: ${item.oldDateISO} → ${item.newDateISO}` }); }
+    log(`Rule change ${rc.id}: accepted new date for “${d ? d.name : item.deadlineId}” (${item.oldDateISO} → ${item.newDateISO})`);
+  } else {
+    item.accepted = false;
+    if (d) d.history.push({ at: todayISO(), by: state.S.currentUserId, what: `Rule change declined: kept ${item.oldDateISO}` });
+    log(`Rule change ${rc.id}: kept old date for “${d ? d.name : item.deadlineId}” (${item.oldDateISO})`);
+  }
+  // Save AFTER the status/position are settled: saving before the
+  // resolve below used to persist status "open" with every item
+  // decided, so the change counted as open forever (Reports card).
+  const left = rc.affected.filter((a) => a.accepted === null);
+  if (!left.length) { rc.status = "resolved"; state.rcReview = null; toast(L("rcAllReviewed") + " ✓"); }
+  else { state.rcReview.pos = Math.min(state.rcReview.pos, left.length - 1); toast((accept ? L("rcAcceptNew") : L("rcKeepOld")) + " ✓"); }
+  save();
+  render();
+}
+
+function acceptAll(rc) {
+  // Rule sets are lawyer-reviewed — accepting a rule change is lawyer-only.
+  if (blockIfLawyerOnly("acceptRuleChange", `accept rule change ${rc.id}`)) return;
+  for (const a of rc.affected) {
+    if (a.accepted !== null) continue;
+    a.accepted = true;
+    const d = deadline(a.deadlineId);
+    if (d) { d.dateISO = a.newDateISO; d.reviewNeeded = false; d.history.push({ at: todayISO(), by: state.S.currentUserId, what: `Rule change accepted: ${a.oldDateISO} → ${a.newDateISO}` }); }
+  }
+  rc.status = "resolved";
+  save();
+  log(`Rule change ${rc.id} accepted for ${rc.affected.length} deadline(s)`);
+  toast(L("acceptAll") + " ✓");
+  render();
+}
+
+function dispatchRuleChangeAction(action, rcid) {
+  const rc = state.S.ruleChanges.find((r) => r.id === rcid);
+  if (!rc) return;
+  if (action === "review") { state.rcReview = { rcId: rc.id, pos: 0 }; render(); return; }
+  if (action === "back") { state.rcReview = null; render(); return; }
+  if (action === "accept-all") { acceptAll(rc); return; }
+  if (action === "accept-one") { decideOne(rc, true); return; }
+  if (action === "keep-one") { decideOne(rc, false); return; }
+  if (action === "why") {
+    const item = currentReviewItem(rc);
+    const dl = item ? deadline(item.deadlineId) : null;
+    if (dl) openWhyDialog(dl.id);
+    return;
+  }
+}
+
+function ensureRuleChangeDelegation() {
+  const host = $("rulechange-body");
+  if (!host || host._rcDelegated) return;
+  host._rcDelegated = true;
+  host.addEventListener("pointerdown", (e) => {
+    const btn = e.target.closest("[data-action]");
+    host._press = btn ? { action: btn.dataset.action, rcid: btn.dataset.rcid } : null;
+  });
+  host.addEventListener("pointerup", (e) => {
+    const press = host._press;
+    host._press = null;
+    if (!press) return;
+    const btn = e.target.closest("[data-action]");
+    if (!btn || btn.dataset.action !== press.action || btn.dataset.rcid !== press.rcid) return;
+    // A press that started and ended on the same button is a tap, even
+    // when a re-render replaced the button in between (the click event
+    // never fires then — measured Dec 5). Remember it so the click
+    // handler below ignores the duplicate if one does arrive.
+    host._handled = { action: press.action, rcid: press.rcid, at: Date.now() };
+    dispatchRuleChangeAction(press.action, press.rcid);
+  });
+  host.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-action]");
+    if (!btn) return;
+    const h = host._handled;
+    if (h && h.action === btn.dataset.action && h.rcid === btn.dataset.rcid && Date.now() - h.at < 1000) { host._handled = null; return; }
+    host._handled = null;
+    dispatchRuleChangeAction(btn.dataset.action, btn.dataset.rcid);
+  });
+  host.addEventListener("pointercancel", () => { host._press = null; });
+}
+
+// The Today banner says "Review each", so tapping it reviews: navigate to
+// the centre AND open the reviewer at the first pending item (Back to
+// list returns to the list). It used to only navigate, which read as a
+// dead first tap — the reviewer never opened (Dec 5 UAT).
+export function openFirstRuleReview() {
+  const rc = state.S.ruleChanges.find((r) => r.status === "open" && r.affected.some((a) => a.accepted === null));
+  if (rc) state.rcReview = { rcId: rc.id, pos: 0 };
+  showView("rulechange");
 }
 
 // ---------- IMPORT (W9) ----------
