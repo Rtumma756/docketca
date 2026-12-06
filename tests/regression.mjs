@@ -4,12 +4,12 @@ import fs from "node:fs";
 import { execSync } from "node:child_process";
 import {
   computeDeadline, computeDaysBefore, computeLimitation, buildChart,
-  buildLimitation, RULE_SETS, iso, localStamp, parseISO, cascadeRows, previewDragMove,
+  buildLimitation, RULE_SETS, iso, localStamp, parseISO, addCalDays, cascadeRows, previewDragMove,
   isHoliday,
 } from "../rules.js";
 import { STRINGS } from "../i18n.js";
 import { buildSeed } from "../seed.js";
-import { summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway, retainerSummary, summarizeBI, RATES, entryDollars, entryRate, entryRateSource, entryBilling, isPossibleDuplicate, buildTimeEntry, findOverlap, ledgerEntries } from "../finance.js";
+import { summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway, retainerSummary, summarizeBI, RATES, entryDollars, entryRate, entryRateSource, entryBilling, isPossibleDuplicate, buildTimeEntry, findOverlap, ledgerEntries, todayTime } from "../finance.js";
 import { canDo, LAWYER_ONLY_ACTIONS, roleLabelKey, canEditEntry } from "../permissions.js";
 
 let pass = 0, fail = 0;
@@ -492,6 +492,25 @@ for (const jur of ["BC", "AB", "FC"]) {
   const appSrc = fs.readFileSync(new URL("../app.js", import.meta.url), "utf-8");
   check("app.js no longer stamps audit/verification times with toISOString (UTC)", !appSrc.includes("toISOString().slice(0, 16)"));
   check("app.js stamps the audit log with localStamp", appSrc.includes("localStamp(new Date())"));
+}
+// ---- 25. Today's logged time, from the shared ledger (Dec 5) ----
+{
+  const s = buildSeed();
+  const todayISO = iso(new Date());
+  // Fresh seed: exactly one entry is dated today by design — the
+  // "Client meeting — settlement" entry (Chen, 2 h Client comm, $500).
+  const empty = todayTime(s.matters, s.finance, todayISO);
+  check("fresh seed has the one seeded today entry (2 h, $500)", empty.count === 1 && empty.hours === 2 && empty.dollars === 500, JSON.stringify(empty));
+  // Synthetic entries: 2 h Research Billable ($600) + 1 h Admin Non-billable ($0) today, 1 h yesterday (ignored).
+  const fin = s.finance["m-chen"];
+  fin.entries.push({ id: "te-t1", date: todayISO, item: "Today research", category: "Research", hours: 2, status: "Billable", owner: "u-patel", billing: "Invoiced" });
+  fin.entries.push({ id: "te-t2", date: todayISO, item: "Today admin", category: "Admin", hours: 1, status: "Non-billable", owner: "u-patel", billing: "—" });
+  fin.entries.push({ id: "te-t3", date: iso(addCalDays(new Date(), -1)), item: "Yesterday research", category: "Research", hours: 1, status: "Billable", owner: "u-patel", billing: "Invoiced" });
+  const t = todayTime(s.matters, s.finance, todayISO);
+  check("today's totals count 3 entries (yesterday excluded)", t.count === 3, JSON.stringify(t));
+  check("today's hours count every entry (2 seeded + 2 + 1 non-billable = 5 h)", t.hours === 5, JSON.stringify(t));
+  check("today's dollars count billable value only ($500 + $600)", t.dollars === 1100, JSON.stringify(t));
+  check("today's non-billable hours are named separately (1 h)", t.nonBillHours === 1, JSON.stringify(t));
 }
 // ---- 18. Syntax: all JS files parse ----
 for (const f of ["rules.js", "i18n.js", "seed.js", "finance.js", "app.js", "fin.js", "permissions.js"]) {

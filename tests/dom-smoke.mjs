@@ -63,6 +63,43 @@ await page.locator("#view-today .dl-row").first().click();
 await page.waitForTimeout(200);
 check("row click keeps Why panel populated", (await page.locator("#why-body").innerText()).length > 100);
 
+// Log time is prominent on Today: the card + one-tap button, today's totals.
+// Fresh seed: the seeded "Client meeting — settlement" entry is dated today (2 h, $500).
+check("Today shows the time card with a Log time button", (await page.locator("#today-log-btn").count()) === 1);
+check("Today totals show the seeded today entry (2 h, $500)", (await page.locator("#today-time-card").innerText()).includes("2 h") && (await page.locator("#today-time-card").innerText()).includes("$500"));
+await page.click("#today-log-btn");
+await page.waitForTimeout(300);
+check("Today Log time opens the wizard on step 1", (await page.locator("#time-sheet:not(.hidden)").count()) === 1 && (await page.locator("#tw-matter").count()) === 1);
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+await page.locator("#tw-cats .chip[data-tw-cat='Research']").click();
+await page.waitForTimeout(200);
+await page.fill("#tw-item", "Today time probe");
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+await page.fill("#tw-start", "09:00");
+await page.fill("#tw-end", "11:00");
+await page.waitForTimeout(200);
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+await page.click("#tw-confirm");
+await page.waitForTimeout(400);
+check("logging from Today returns to Today", (await page.locator("#view-today.active").count()) === 1);
+check("Today totals update after logging (4 h, $1,100)", (await page.locator("#today-time-card").innerText()).includes("4 h") && (await page.locator("#today-time-card").innerText()).includes("$1,100"));
+// Clean up: delete the probe entry so later ledger totals stay as expected.
+await page.click("#nav-matters");
+await page.waitForTimeout(400);
+await page.locator(".matter-card").first().click();
+await page.waitForTimeout(400);
+await page.locator("[data-finview='2']").click();
+await page.waitForTimeout(300);
+await page.locator(".fin-ledger-row:has-text('Today time probe')").locator("[data-tw-del]").click();
+await page.waitForTimeout(400);
+check("Today probe entry deleted", (await page.locator(".fin-ledger-row:has-text('Today time probe')").count()) === 0);
+await page.evaluate(() => document.querySelector('[data-step="3"]').click());
+await page.waitForTimeout(400);
+check("Today totals return to the seeded entry after cleanup (2 h, $500)", (await page.locator("#today-time-card").innerText()).includes("2 h") && (await page.locator("#today-time-card").innerText()).includes("$500"));
+
 // Residual round (Dec 5, 6:40pm UAT): at 800px desktop the Today rows
 // used to clip names/metas mid-word (ellipsis). They must wrap now.
 await page.setViewportSize({ width: 800, height: 900 });

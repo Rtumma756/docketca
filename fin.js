@@ -309,6 +309,7 @@ function twConfirm() {
   const built = twDraftEntry();
   if (!built.ok) { toast(L(built.error)); return; }
   const m = twMatter();
+  const back = tw.returnTo;
   const fin = finOf(m);
   if (tw.editingId) {
     const idx = fin.entries.findIndex((e) => e.id === tw.editingId);
@@ -326,13 +327,17 @@ function twConfirm() {
   }
   tw = null;
   $("time-sheet").classList.add("hidden");
+  // Opened from Today: go back to Today (re-rendered, so the today's
+  // totals show the new entry). Otherwise the existing behaviour —
+  // the open matter's financials, ledger view.
+  if (back === "today") { showView("today"); return; }
   finView = 2;
   // Re-render the open matter's financials (the entry may belong to
   // another matter when the ledger filter shows it — the detail page
   // must stay on the matter it opened).
   renderFinancials(matter(currentMatterId) || m);
 }
-function openTimeWizard(matterId, editingEntry) {
+function openTimeWizard(matterId, editingEntry, returnTo) {
   const m = matter(matterId) || matter(currentMatterId) || S.matters[0];
   if (editingEntry) {
     tw = {
@@ -346,6 +351,7 @@ function openTimeWizard(matterId, editingEntry) {
       rateSource: editingEntry.rateSource || "activity",
       customRate: editingEntry.rateSource === "custom" && editingEntry.rate != null ? String(editingEntry.rate) : "",
       itemErr: false,
+      returnTo: returnTo || null,
     };
   } else {
     tw = {
@@ -355,6 +361,7 @@ function openTimeWizard(matterId, editingEntry) {
       status: "Billable",
       rateSource: "activity", customRate: "",
       itemErr: false,
+      returnTo: returnTo || null,
     };
   }
   $("tw-title").textContent = editingEntry ? L("twEditTitle") : L("twTitle");

@@ -4,7 +4,7 @@ import { buildChart, buildLimitation, RULE_SETS, HOLIDAYS, iso, localStamp, pars
 import { renderFinancials, finSummaryLine, renderMatterDetail, renderFirmBI, openTimeWizard } from "./fin.js";
 import { t } from "./i18n.js";
 import { buildSeed, USERS, CURRENT_USER_ID } from "./seed.js";
-import { isPossibleDuplicate } from "./finance.js";
+import { isPossibleDuplicate, todayTime, fmtHours, fmtCAD } from "./finance.js";
 import { canDo, roleLabelKey } from "./permissions.js";
 
 const KEY = "docketca-v3"; // v3: clean seed (v2 state was polluted by the Dec 5 UAT and is discarded)
@@ -358,6 +358,18 @@ function renderToday() {
   const host = $("today-list");
   host.innerHTML = "";
   let any = false;
+  // Today's time — docketing is the core of the product, so it is
+  // present on the main screen: a one-tap Log time button plus today's
+  // totals from the shared ledger. Re-rendered every time Today
+  // renders, so the totals are fresh after logging.
+  const tc = $("today-time-card");
+  if (tc) {
+    const t = todayTime(S.matters, S.finance, iso(new Date()));
+    tc.innerHTML = `<div class="card"><div class="fin-analytics-head"><h2>${esc(L("todayTimeTitle"))}</h2><button class="primary-btn" id="today-log-btn">${esc(L("logTime"))}</button></div>
+      ${t.count ? `<p><strong>${fmtHours(t.hours)} · ${fmtCAD(t.dollars)}</strong> ${esc(L("todayLogged"))}</p>${t.nonBillHours > 0 ? `<p class="hint">${fmtHours(t.nonBillHours)} ${esc(L("todayNonBill"))}</p>` : ""}` : `<p class="hint">${esc(L("todayNothing"))}</p>`}</div>`;
+    const b = $("today-log-btn");
+    if (b) b.onclick = () => openTimeWizard(null, null, "today");
+  }
   for (const s of sections) {
     if (!s.items.length) continue;
     any = true;

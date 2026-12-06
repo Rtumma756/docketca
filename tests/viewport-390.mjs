@@ -60,6 +60,7 @@ await page.evaluate(() => document.querySelector('[data-step="3"]').click());
 await page.waitForTimeout(400);
 await overflow("Today");
 await clipped("Today rows", ".dl-row .dl-name, .why-name");
+check("390px Today: Log time button present", (await page.locator("#today-log-btn").count()) === 1);
 
 // Step 1 — Add (trigger form + manual form).
 await page.evaluate(() => document.querySelector('[data-step="1"]').click());

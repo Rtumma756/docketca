@@ -224,8 +224,9 @@ untested live flow is unfinished work.
     $3,500 (77%), 42.5 h, trust $4,800) with the clerk profile included;
     v2 state (polluted by the Dec 5 6:40 p.m. UAT) is discarded.
 38. Matter-wise time docketing (Dec 5): a 4-step Log time wizard
-    (Matter → Activity → Time → Review) reachable from the Time Ledger
-    and from a matter detail page (pre-selects that matter). Rates come
+    (Matter → Activity → Time → Review) reachable from the Today
+    screen, the Time Ledger, and a matter detail page (pre-selects
+    that matter). Rates come
     from the seed's own figures — the seed prices work BY ACTIVITY
     (Research $300, Court prep $400, Client comm $250, Drafting $400,
     Admin $200); Chen's $300/h is the Research rate, not a matter-wide
@@ -274,6 +275,16 @@ untested live flow is unfinished work.
     work") when Next is tapped, and clears as soon as the user types
     — the toast alone was missed. Regression section 24 + DOM smoke
     cover all three.
+41. Log time is prominent on Today (Dec 5): the Today screen carries
+    a "Today's time" card with a one-tap Log time button and today's
+    totals from the shared ledger — hours logged today and the
+    billable work value (non-billable time counts in the hours and is
+    named separately, so the two numbers never silently disagree).
+    Logging from Today returns to Today with the totals updated. The
+    ledger and matter-page entry points stay. The 4-step wizard, rate
+    options, validation, overlap warning and permissions are
+    unchanged. Regression section 25 + DOM smoke cover the card, the
+    return, and the totals matching the ledger.
 
 ## UAT checklist (live browser, as a user — Dec 5, 2026)
 
@@ -345,6 +356,10 @@ untested live flow is unfinished work.
   wizard must pre-select Adeyemi. Empty description: tap Next with no
   description — an inline "Add a short description of the work" must
   appear. Audit time: log an entry in the evening and check History
-  shows today's date, not tomorrow's.
+  shows today's date, not tomorrow's. Today prominence: the Today
+  screen shows a "Today's time" card with a Log time button and
+  today's totals (fresh seed: 2 h, $500 from the seeded settlement
+  meeting); log from Today and confirm it returns to Today with the
+  totals updated.
 - Phone-only (never claimed verified from the VM): 390px overflow check
   beyond headless, swipe feel on a real phone.

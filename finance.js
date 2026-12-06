@@ -154,6 +154,25 @@ export function ledgerEntries(matters, finance, matterId) {
   return out;
 }
 
+// Today's logged time across all matters, from the shared ledger —
+// the figure the Today screen shows. hours counts every entry logged
+// today (any status); dollars counts billable work value only
+// (entryDollars is $0 for Non-billable); nonBillHours is named
+// separately so the two numbers never silently disagree.
+export function todayTime(matters, finance, todayISO) {
+  let hours = 0, dollars = 0, nonBillHours = 0, count = 0;
+  for (const m of matters) {
+    for (const e of (finance[m.id] || { entries: [] }).entries) {
+      if (e.date !== todayISO) continue;
+      count++;
+      hours += e.hours;
+      dollars += entryDollars(e);
+      if (e.status === "Non-billable") nonBillHours += e.hours;
+    }
+  }
+  return { hours: Math.round(hours * 100) / 100, dollars, nonBillHours: Math.round(nonBillHours * 100) / 100, count };
+}
+
 // Possible-duplicate check for an AI-suggested entry against the ledger.
 // Exact same date + description is a duplicate; so is the same work
 // category with at least two shared content words (e.g. a suggestion

@@ -46,7 +46,10 @@ check("finance.js served contains the time-entry builder", financeJs.includes("b
 check("finance.js served contains the rate resolution", financeJs.includes("entryRate") && financeJs.includes("twErrCustomRate") && financeJs.includes("twErrMatterRate"));
 check("rules.js served contains the local timestamp", rules.includes("localStamp"));
 check("fin.js served contains the rate options", finJs.includes("rateSource") && finJs.includes("tw-custom-rate"));
+check("app.js served contains the Today time card", appJs.includes("today-time-card") && appJs.includes("today-log-btn"));
 check("app.js served stamps the audit log in local time", appJs.includes("localStamp(new Date())"));
+check("finance.js served contains today's totals", financeJs.includes("todayTime"));
+check("fin.js served returns to Today after logging from Today", finJs.includes("returnTo"));
 check("app.js served uses the v3 storage key", appJs.includes("docketca-v3"));
 check("seed.js served contains the matter rates", seed.includes("hourlyRate"));
 const perms = (await get("/permissions.js")).text;
