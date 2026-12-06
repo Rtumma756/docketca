@@ -46,6 +46,16 @@ check("finance.js served contains the time-entry builder", financeJs.includes("b
 check("finance.js served contains the rate resolution", financeJs.includes("entryRate") && financeJs.includes("twErrCustomRate") && financeJs.includes("twErrMatterRate"));
 check("finance.js served rounds hours to 2 decimals", financeJs.includes("round2h") && financeJs.includes("Math.round((Number(h) || 0) * 100) / 100"));
 check("app.js served contains the in-app confirmation (no native confirm() for delete)", appJs.includes("confirmInApp") && appJs.includes("confirm-sheet"));
+check("app.js served asks client-update send via the in-app sheet", appJs.includes("await confirmInApp(`${L(\"clientUpdate\")"));
+check("app.js served asks reset demo via the in-app sheet", appJs.includes('await confirmInApp(L("resetConfirm"), L("resetDemo"))'));
+check("app.js served asks discard review via the in-app sheet", appJs.includes('await confirmInApp(L("discard") + "?", L("discard"))'));
+check("app.js served has no native confirm() call left", !appJs.includes("confirm(L(") && !appJs.includes("confirm(`"));
+check("fin.js served renders suggestion hours as a text input with decimal keyboard", finJs.includes('type="text" inputmode="decimal" class="sg-hours"'));
+check("fin.js served has no number-type suggestion hours input", !finJs.includes('type="number" class="sg-hours"'));
+check("app.js served rounds suggested hours at load", appJs.includes("for (const sg of fin.suggested || []) sg.hours = round2h(sg.hours);"));
+check("app.js served orders the Timeline within a tied minute", appJs.includes("_seq: -S.activity.indexOf(a)") && appJs.includes("|| (a._seq - b._seq)"));
+const css = (await get("/styles.css")).text;
+check("styles.css served keeps confirm-sheet line breaks", css.includes("#confirm-msg") && css.includes("pre-wrap"));
 check("index.html served contains the confirm sheet", home.text.includes('id="confirm-sheet"'));
 check("fin.js served re-renders the matter detail after a ledger change", finJs.includes("rerenderMatterAfterChange") && finJs.includes("renderMatterDetail();"));
 check("fin.js served hides the rate on fixed-fee summaries", finJs.includes("twRateText") && finJs.includes("if (e.byArrangement) return"));

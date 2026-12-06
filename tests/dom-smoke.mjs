@@ -104,6 +104,11 @@ check("delete opens the in-app confirmation sheet (no native dialog)", (await pa
 await page.click("#confirm-ok");
 await page.waitForTimeout(400);
 check("Today probe entry deleted", (await page.locator(".fin-ledger-row:has-text('Today time probe')").count()) === 0);
+// Same-minute Timeline order (Dec 5 UAT leftover): the probe was logged
+// and deleted within one minute, so both lines share a stamp. The log
+// line must list BEFORE its deletion line.
+const tlOrder = await page.locator("#matter-docket").innerText();
+check("Timeline lists the log line before its same-minute deletion line", tlOrder.indexOf("Logged time for Chen v. Northview Holdings: Today time probe") !== -1 && tlOrder.indexOf("Logged time for Chen v. Northview Holdings: Today time probe") < tlOrder.indexOf("Deleted time entry for Chen v. Northview Holdings: Today time probe"), tlOrder.slice(0, 300));
 await page.evaluate(() => document.querySelector('[data-step="3"]').click());
 await page.waitForTimeout(400);
 check("Today totals return to the seeded entry after cleanup (2 h, $500)", (await page.locator("#today-time-card").innerText()).includes("2 h") && (await page.locator("#today-time-card").innerText()).includes("$500"));
@@ -219,6 +224,20 @@ await page.waitForTimeout(400);
 check("matter detail opens", await page.locator("#view-matter.active").count() === 1);
 const docketText = await page.locator("#matter-docket").innerText();
 check("client-update preview renders live EN + FR drafts", docketText.includes("Client update preview") && docketText.includes("Dear Mei Chen") && docketText.includes("Bonjour Mei Chen"));
+// Client-update send uses the in-app sheet, not native confirm() (Dec 5
+// UAT leftover): Cancel records nothing, Confirm records a Sent update.
+const cuBefore = await page.evaluate(() => JSON.parse(localStorage.getItem("docketca-v3")).clientUpdates.length);
+await page.locator("#m-share").click();
+await page.waitForTimeout(300);
+check("client-update send opens the in-app sheet with the draft", (await page.locator("#confirm-sheet:not(.hidden)").count()) === 1 && (await page.locator("#confirm-msg").innerText()).includes("Dear Mei Chen"));
+await page.click("#confirm-cancel");
+await page.waitForTimeout(300);
+check("cancelling the client-update send records nothing", (await page.locator("#confirm-sheet.hidden").count()) === 1 && (await page.evaluate(() => JSON.parse(localStorage.getItem("docketca-v3")).clientUpdates.length)) === cuBefore);
+await page.locator("#m-share").click();
+await page.waitForTimeout(300);
+await page.click("#confirm-ok");
+await page.waitForTimeout(400);
+check("confirming the client-update send records a Sent update", (await page.evaluate(() => JSON.parse(localStorage.getItem("docketca-v3")).clientUpdates.length)) === cuBefore + 1 && (await page.evaluate(() => JSON.parse(localStorage.getItem("docketca-v3")).clientUpdates.at(-1).status)) === "Sent");
 const finText = await page.locator("#fin-module").innerText();
 check("fin header present", finText.includes("Matter financial intelligence"));
 check("fin stat: budget $15,000", finText.includes("$15,000"));
@@ -321,6 +340,21 @@ check("ledger shows who + billing state", ledgerText.includes("J. Patel") && led
 // Suggested entries: hours render rounded (0.2), never the float32 long
 // form (0.20000000298023224). Approve one -> lands in the ledger, totals move again.
 check("suggested hours render as 0.2, never the float32 long form", (await page.locator(".sg-hours").first().inputValue()) === "0.2");
+// Accessibility value (Dec 5 UAT leftover): Chromium's AX tree used to
+// expose the number input's value as a 32-bit float
+// (0.20000000298023224) even though the display read "0.2". As a text
+// input the AX tree must expose the verbatim string "0.2".
+const cdp = await page.context().newCDPSession(page);
+const { nodes } = await cdp.send("Accessibility.getFullAXTree", { depth: 8 });
+const findHours = (list) => {
+  for (const n of list) {
+    if (n.role?.value === "textbox" && n.name?.value === "Hours") return n;
+    if (n.children) { const f = findHours(n.children); if (f) return f; }
+  }
+  return null;
+};
+const hoursNode = findHours(nodes);
+check("suggestion hours accessibility value is exactly \"0.2\"", hoursNode?.value?.type === "string" && hoursNode.value.value === "0.2", JSON.stringify(hoursNode?.value));
 const beforeApprove = await page.locator(".sg-card").count();
 check("suggested entries pending (2)", beforeApprove === 2);
 await page.locator(".sg-approve").first().click();
@@ -667,6 +701,48 @@ await page.click("#setup-done").catch(() => {});
 await page.waitForTimeout(300);
 const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 check("390px: no horizontal overflow", overflow <= 0, `overflow ${overflow}px`);
+
+// Discard review + reset demo use the in-app sheet (Dec 5 UAT leftovers):
+// Cancel keeps everything, Confirm acts. Both run last: discard unchecks
+// the order and reset re-seeds the demo, so no later check depends on
+// the state they leave behind.
+await page.setViewportSize({ width: 1280, height: 900 });
+await page.waitForTimeout(200);
+// After a reload the app lands on Today (setup is done), so go to Step 1
+// first. The sample-order button lives in the "Add from an order" mode
+// panel, hidden until that mode is chosen.
+await page.evaluate(() => document.querySelector('[data-step="1"]').click());
+await page.waitForTimeout(300);
+await page.click("#mode-order");
+await page.waitForTimeout(200);
+await page.click("#use-sample-order");
+await page.waitForTimeout(400);
+check("review re-opens for the discard test", await page.locator("#view-review.active").count() === 1);
+await page.click("#discard-review");
+await page.waitForTimeout(300);
+check("discard review opens the in-app sheet", (await page.locator("#confirm-sheet:not(.hidden)").count()) === 1 && (await page.locator("#confirm-msg").innerText()).includes("Discard"));
+await page.click("#confirm-cancel");
+await page.waitForTimeout(300);
+check("cancelling discard keeps the review open", (await page.locator("#confirm-sheet.hidden").count()) === 1 && (await page.locator("#view-review.active").count()) === 1);
+await page.click("#discard-review");
+await page.waitForTimeout(300);
+await page.click("#confirm-ok");
+await page.waitForTimeout(400);
+check("confirming discard returns to Add with all proposals unchecked", (await page.locator("#view-add.active").count()) === 1 && (await page.evaluate(() => JSON.parse(localStorage.getItem("docketca-v3")).orders[0].proposed.every((p) => !p.checked))));
+// Reset demo: Cancel keeps the (now discarded) state, Confirm re-seeds.
+await page.click("#nav-settings");
+await page.waitForTimeout(400);
+await page.click("#reset-demo-btn");
+await page.waitForTimeout(300);
+check("reset demo opens the in-app sheet", (await page.locator("#confirm-sheet:not(.hidden)").count()) === 1 && (await page.locator("#confirm-msg").innerText()).includes("Reset the demo"));
+await page.click("#confirm-cancel");
+await page.waitForTimeout(300);
+check("cancelling reset keeps the current state", (await page.locator("#confirm-sheet.hidden").count()) === 1 && (await page.evaluate(() => JSON.parse(localStorage.getItem("docketca-v3")).orders[0].proposed.every((p) => !p.checked))));
+await page.click("#reset-demo-btn");
+await page.waitForTimeout(300);
+await page.click("#confirm-ok");
+await page.waitForTimeout(400);
+check("confirming reset re-seeds the demo (no client updates, seeded matters back)", (await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("docketca-v3")); return s.clientUpdates.length === 0 && s.matters.length >= 3; })));
 
 check("no console/page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 check("no native dialogs appeared anywhere (delete uses the in-app sheet)", dialogs.length === 0, dialogs.slice(0, 3).join(" | "));

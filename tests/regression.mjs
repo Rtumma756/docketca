@@ -551,6 +551,46 @@ for (const jur of ["BC", "AB", "FC"]) {
   check("summaries branch on byArrangement for the rate line", finSrc.includes("if (e.byArrangement) return") && finSrc.includes("twRateText"));
   check("live line and review use the rate helper, not the raw fallback", finSrc.includes("${twRateText(e)}") && finSrc.includes("${twRateText(built.entry)}"));
 }
+// ---- 27. In-app confirms for send/reset/discard, suggestion hours at the source, Timeline same-minute order (Dec 5 UAT leftovers) ----
+{
+  const finSrc = fs.readFileSync(new URL("../fin.js", import.meta.url), "utf-8");
+  const appSrc = fs.readFileSync(new URL("../app.js", import.meta.url), "utf-8");
+  // 1. The last three native confirm() calls are gone — client-update
+  // send, reset demo, discard review. Same auto-dismiss hazard as the
+  // Delete bug: in the live-browser harness a native dialog
+  // auto-dismisses, confirm() returns false, and nothing happens — a
+  // Reset demo tap would do nothing at all. All three use confirmInApp.
+  check("no native confirm() call remains (send/reset/discard)", !appSrc.includes("confirm(L(") && !appSrc.includes("confirm(`") && !finSrc.includes("confirm(L("), "comments may still mention confirm()");
+  check("client-update send uses the in-app sheet", appSrc.includes("await confirmInApp(`${L(\"clientUpdate\")"));
+  check("reset demo uses the in-app sheet", appSrc.includes('await confirmInApp(L("resetConfirm"), L("resetDemo"))'));
+  check("discard review uses the in-app sheet", appSrc.includes('await confirmInApp(L("discard") + "?", L("discard"))'));
+  check("exactly three in-app confirms in app.js (send, reset, discard)", (appSrc.split("await confirmInApp(").length - 1) === 3);
+  // 2. Suggested hours, rounded at the source: Chromium's accessibility
+  // tree exposes a number input's value as a 32-bit float, so the input
+  // showed "0.2" while a screen reader heard 0.20000000298023224
+  // (verified via CDP Accessibility.getFullAXTree). The input is now a
+  // text input with inputmode="decimal" — the AX tree exposes the
+  // verbatim string "0.2" — and load() rounds every stored suggested
+  // hour, so the stored value itself is rounded, not just the render.
+  check("suggestion hours input is text + decimal keyboard, not number", finSrc.includes('type="text" inputmode="decimal" class="sg-hours"'));
+  check("no number-type suggestion hours input remains", !finSrc.includes('type="number" class="sg-hours"'));
+  check("load() rounds suggested hours at the source", appSrc.includes("for (const sg of fin.suggested || []) sg.hours = round2h(sg.hours);"));
+  check("app.js imports round2h for the load-time rounding", appSrc.includes("round2h } from \"./finance.js\""));
+  check("load-time rounding fixes the float32 long form in stored state", round2h(0.20000000298023224) === 0.2);
+  // 3. Timeline same-minute order: activity stamps are minute-precision,
+  // so a log and its deletion in one minute tie on `at`. Array.sort is
+  // stable and S.activity is newest-first, so the bare sort listed the
+  // newer deletion first. The secondary key (-S.activity index) restores
+  // true insertion order within a tied minute.
+  check("timeline sort carries a same-minute secondary key", appSrc.includes("_seq: -S.activity.indexOf(a)") && appSrc.includes("|| (a._seq - b._seq)"));
+  // The comparator itself, applied to the exact tied case: the deletion
+  // (newer, S.activity index 0) must sort AFTER the log line (index 1).
+  const tied = [
+    { at: "2026-12-05 20:29", what: "Deleted time entry", _seq: -0 },
+    { at: "2026-12-05 20:29", what: "Logged time", _seq: -1 },
+  ].sort((a, b) => String(a.at).localeCompare(String(b.at)) || (a._seq - b._seq));
+  check("tied-minute timeline orders the log line before its deletion", tied[0].what === "Logged time" && tied[1].what === "Deleted time entry");
+}
 // ---- 18. Syntax: all JS files parse ----
 for (const f of ["rules.js", "i18n.js", "seed.js", "finance.js", "app.js", "fin.js", "permissions.js"]) {
   try { execSync(`node --check ${f}`, { cwd: new URL("..", import.meta.url).pathname, stdio: "pipe" }); check(`node --check ${f}`, true); }

@@ -4,7 +4,7 @@ import { buildChart, buildLimitation, RULE_SETS, HOLIDAYS, iso, localStamp, pars
 import { renderFinancials, finSummaryLine, renderMatterDetail, renderFirmBI, openTimeWizard } from "./fin.js";
 import { t } from "./i18n.js";
 import { buildSeed, USERS, CURRENT_USER_ID } from "./seed.js";
-import { isPossibleDuplicate, todayTime, fmtHours, fmtCAD } from "./finance.js";
+import { isPossibleDuplicate, todayTime, fmtHours, fmtCAD, round2h } from "./finance.js";
 import { canDo, roleLabelKey } from "./permissions.js";
 
 const KEY = "docketca-v3"; // v3: clean seed (v2 state was polluted by the Dec 5 UAT and is discarded)
@@ -23,12 +23,20 @@ let pendingDrag = null; // {deadlineId, matterId, newDateISO, affected:[{id,line
 let swipeTarget = null;
 
 function load() {
+  let s;
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) s = JSON.parse(raw);
   } catch {}
-  const s = buildSeed();
-  save(s);
+  if (!s) { s = buildSeed(); save(s); return s; }
+  // Suggested hours are rounded at the source: a stored value can arrive
+  // as a float32-style long decimal (0.20000000298023224) and the
+  // suggestion input used to render it raw. Rounding here means the
+  // stored value itself is the rounded value everywhere it is read —
+  // the input, the accessibility tree, the approval — not just at render.
+  for (const fin of Object.values(s.finance || {})) {
+    for (const sg of fin.suggested || []) sg.hours = round2h(sg.hours);
+  }
   return s;
 }
 function save(state = S) { localStorage.setItem(KEY, JSON.stringify(state)); }
@@ -1002,9 +1010,15 @@ function renderMatterDocket(m) {
   const dls = S.deadlines.filter((d) => d.matterId === m.id).sort((a, b) => a.dateISO.localeCompare(b.dateISO));
   const drafts = S.billingDrafts.filter((b) => b.matterId === m.id);
   const updates = S.clientUpdates.filter((u) => u.matterId === m.id);
-  const timeline = [...dls.map((d) => ({ at: d.dateISO, what: `${S.lang === "fr" ? d.nameFr : d.name} — ${plainDue(parseISO(d.dateISO), new Date(), S.lang)}` })),
-    ...S.activity.filter((a) => a.matterId === m.id).map((a) => ({ at: a.at, what: `${a.what} (${user(a.by).name})` }))]
-    .sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  // Same-minute order: activity stamps are minute-precision, so two
+  // entries in one minute tie on `at`. Array.sort is stable and
+  // S.activity is newest-first, so a bare sort listed the newer entry
+  // first — a deletion line before the log line it deletes. The
+  // secondary key restores true insertion order within a tied minute:
+  // the entry with the larger S.activity index is older and lists first.
+  const timeline = [...dls.map((d) => ({ at: d.dateISO, what: `${S.lang === "fr" ? d.nameFr : d.name} — ${plainDue(parseISO(d.dateISO), new Date(), S.lang)}`, _seq: 0 })),
+    ...S.activity.filter((a) => a.matterId === m.id).map((a) => ({ at: a.at, what: `${a.what} (${user(a.by).name})`, _seq: -S.activity.indexOf(a) }))]
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)) || (a._seq - b._seq));
   $("matter-docket").innerHTML = `
     <div class="card">
       <div class="meta">${esc(m.number)} · ${esc(m.client)} · ${esc(m.court)} · ${esc(L("lead"))}: ${esc(user(m.lead).name)}</div>
@@ -1086,11 +1100,14 @@ function clientUpdateDraft(m, lang) {
     ? `Bonjour ${m.client},\n\nVoici les prochaines dates importantes de votre dossier ${m.number} :\n${lines || "• " + t("noUpcomingDates", "fr")}\n\nProchaine étape : nous vous aviserons dès qu'une date est confirmée.\n\n— ${m.name}`
     : `Dear ${m.client},\n\nHere are the upcoming key dates for your matter ${m.number}:\n${lines || "• " + t("noUpcomingDates", "en")}\n\nNext step: we will let you know as soon as a date is confirmed.\n\n— ${m.name}`;
 }
-function openClientUpdate(matterId) {
+async function openClientUpdate(matterId) {
   const m = matter(matterId);
   const lang = S.reportLang;
   const draft = clientUpdateDraft(m, lang);
-  const ok = confirm(`${L("clientUpdate")} — ${lang === "fr" ? "Français" : "English"}\n\n${draft}\n\n${L("approveRequired")}: ${L("send")}?`);
+  // In-app confirmation, not native confirm(): native dialogs are
+  // auto-dismissed in the live-browser harness, so a Send confirmed that
+  // way never ran and no update was ever recorded.
+  const ok = await confirmInApp(`${L("clientUpdate")} — ${lang === "fr" ? "Français" : "English"}\n\n${draft}\n\n${L("approveRequired")}: ${L("send")}?`, L("send"));
   if (!ok) return;
   S.clientUpdates.push({ id: `cu-${Date.now()}`, matterId, lang, at: todayISO(), status: "Sent" });
   save();
@@ -1303,8 +1320,11 @@ function renderSettings() {
     S.sync.log.unshift({ at: todayISO(), cal: "Google", what: "Failed: token expired" });
     save(); log("Sync failure simulated (Google)"); render();
   };
-  $("reset-demo-btn").onclick = () => {
-    if (confirm(L("resetConfirm"))) { resetDemo(); toast(L("resetDemo") + " ✓"); }
+  $("reset-demo-btn").onclick = async () => {
+    // In-app confirmation, not native confirm(): in the live-browser
+    // harness a native dialog auto-dismisses, confirm() returns false,
+    // and a destructive Reset demo tap does nothing at all.
+    if (await confirmInApp(L("resetConfirm"), L("resetDemo"))) { resetDemo(); toast(L("resetDemo") + " ✓"); }
   };
 }
 // ---------- HISTORY ----------
@@ -1466,7 +1486,7 @@ function init() {
     const first = order.proposed.find((p) => !p.checked);
     if (first) toast(`${L("reviewUnchecked")}: ${first.name}`);
   });
-  $("discard-review").addEventListener("click", () => { if (confirm(L("discard") + "?")) { S.orders[0].proposed.forEach((p) => { p.checked = false; }); save(); showStep(1); } });
+  $("discard-review").addEventListener("click", async () => { if (await confirmInApp(L("discard") + "?", L("discard"))) { S.orders[0].proposed.forEach((p) => { p.checked = false; }); save(); showStep(1); } });
   // Cascade
   $("cascade-confirm").addEventListener("click", () => { if (pendingDrag) confirmDrag(); else confirmCascade(); });
   $("cascade-cancel").addEventListener("click", () => { $("cascade-modal").classList.add("hidden"); pendingCascade = null; pendingDrag = null; });

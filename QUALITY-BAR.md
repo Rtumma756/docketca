@@ -317,6 +317,16 @@ untested live flow is unfinished work.
     0.2 h) — the suggestion input renders the rounded value, and
     approving records the rounded hours. Regression section 26
     (round2h) + DOM smoke (first .sg-hours value is "0.2").
+    Leftover (Dec 5 UAT): the DISPLAY was rounded but the
+    accessibility value was not — Chromium's accessibility tree
+    exposes a number input's value as a 32-bit float, so a screen
+    reader heard 0.20000000298023224 while the input showed "0.2"
+    (verified via CDP Accessibility.getFullAXTree). The input is now
+    a text input with inputmode="decimal", so the AX tree exposes the
+    verbatim string "0.2", and load() rounds every stored suggested
+    hour, so the stored value itself is rounded — not just the render.
+    Regression section 27 + DOM smoke (CDP AX-tree value is exactly
+    "0.2") + live probe.
 46. No rate on fixed-fee summaries (Dec 5 UAT): on fixed-fee /
     Contingency entries the wizard's Step 3 live line and the Step 4
     review show "Rate: —" instead of "Rate: $300/h (Activity rate)"
@@ -325,6 +335,26 @@ untested live flow is unfinished work.
     activity-rate fallback is what used to leak into the summaries).
     Regression section 26 + DOM smoke (fixed-fee live line and review
     show "Rate: —" with no "/h").
+47. No native confirm() anywhere (Dec 5 UAT leftovers): client-update
+    send, reset demo, and discard review all ask in the in-app sheet
+    (same pattern as Delete) — the native dialog is auto-dismissed in
+    the live-browser harness, so a Reset demo tap confirmed that way
+    did nothing at all. Send shows the draft in the sheet (multi-line,
+    pre-wrapped) with Send / Cancel; Reset asks "Reset the demo to
+    the seeded sample data?" with Reset demo / Cancel; Discard asks
+    "Discard?" with Discard / Cancel. Confirm acts, Cancel keeps
+    everything. Regression section 27 + DOM smoke (each sheet
+    end-to-end: Cancel keeps, Confirm acts) + live probe.
+48. Timeline same-minute order (Dec 5 UAT leftover): activity stamps
+    are minute-precision, so a log and its deletion in one minute tie
+    on the stamp. The Timeline's ascending sort now carries a
+    secondary key (the S.activity index) so the log line lists before
+    its deletion line instead of the newer deletion listing first.
+    Regression section 27 (tied-minute comparator) + DOM smoke
+    (log-then-delete probe: log line before deletion line).
+49. Confirm-sheet messages keep their line breaks: #confirm-msg uses
+    pre-wrap, so the multi-line client-update draft renders as written
+    instead of collapsing to one blob. Live probe.
 
 ## UAT checklist (live browser, as a user — Dec 5, 2026)
 

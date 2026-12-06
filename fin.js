@@ -552,7 +552,7 @@ function renderFinView2(m) {
           <div class="meta">${esc(L("suggestedFrom"))}: ${esc(sg.sourceLabel)} · ${esc(sg.date)} · ${esc(sg.category)}</div>
           ${dup ? `<div class="fin-alert amber">⚠ ${esc(L("possibleDuplicate"))}</div>` : ""}
           <div class="row-actions">
-            <label>${esc(L("hours"))} <input type="number" class="sg-hours" value="${round2h(sg.hours)}" min="0.1" step="0.1" style="width:80px"></label>
+            <label>${esc(L("hours"))} <input type="text" inputmode="decimal" class="sg-hours" value="${round2h(sg.hours)}" style="width:80px"></label>
             <button class="primary-btn sg-approve">${esc(L("approve"))}</button>${lawyerOnlyTag()}
             <button class="ghost-btn sg-reject">${esc(L("reject"))}</button>
           </div>
