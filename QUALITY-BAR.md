@@ -200,6 +200,50 @@ untested live flow is unfinished work.
 33. Clean seed v2 (Dec 5): storage key docketca-v2 — a fresh load seeds
     pristine (3 matters, Chen $11,500 + $2,350 = $13,850, remaining
     $3,500 (77%), 42.5 h, trust $4,800) with the clerk profile included.
+    Superseded by item 36 (seed v3).
+34. Chart axes on every bar chart (Dec 5 residual round): the Matter
+    financials "Work breakdown" carries a dollars scale ($0 / half /
+    total); Work analytics "Billable vs non-billable" carries an hours
+    scale; "Top activities" carries a dollars scale. A test asserts an
+    axis/scale exists on every bar chart in every fin view (view 2 and
+    view 4 have no bar charts).
+35. Desktop text wraps, never clips (Dec 5 residual round): at desktop
+    widths (800–1100px) the Today and matter-chart row names and metas
+    wrap onto a second line instead of ellipsizing mid-word — the
+    Limitation row and the long court strings were clipping at 800px.
+    The fin totals footnote and the matter timeline entries likewise
+    render in full. At phone width (<=480px) the meta keeps its ellipsis
+    (space genuinely tight there); calendar chips keep theirs everywhere.
+36. French nits (Dec 5 residual round): calendar weekday headers read
+    dim. lun. mar. mer. jeu. ven. sam. in FR; the Step 3 chip reads
+    "Dans 3 jours" (natural French, not "Pour dans 3 jours"). Quoted
+    court-order sentences stay in English in FR — they are source
+    text, not UI copy.
+37. Clean seed v3 (Dec 5): storage key docketca-v3 — a fresh load seeds
+    pristine (3 matters, Chen $11,500 + $2,350 = $13,850, remaining
+    $3,500 (77%), 42.5 h, trust $4,800) with the clerk profile included;
+    v2 state (polluted by the Dec 5 6:40 p.m. UAT) is discarded.
+38. Matter-wise time docketing (Dec 5): a 4-step Log time wizard
+    (Matter → Activity → Time → Review) reachable from the Time Ledger
+    and from a matter detail page (pre-selects that matter). Rates come
+    from the seed's own figures — the seed prices work BY ACTIVITY
+    (Research $300, Court prep $400, Client comm $250, Drafting $400,
+    Admin $200); Chen's $300/h is the Research rate, not a matter-wide
+    rate. Per-matter `hourlyRate` is the standard/reference rate only
+    (Chen $300, Patel $300, Adeyemi null — Fixed fee). Fixed fee /
+    Contingency time is recorded Non-billable by arrangement ($0) and
+    never silently billed. A logged entry is a first-class docket record
+    (matter, activity, date, start/end, duration, amount, owner) in the
+    one ledger; Billable lands as Invoiced. The Time Ledger has a matter
+    filter (All matters + each matter) with per-matter totals; "All"
+    shows every matter's entries tagged with the matter name. Validation
+    in plain words: end after start, duration > 0, date not in the
+    future, item and activity required; overlapping entries for the same
+    person on the same day warn but do not block. Clerk CAN log time;
+    editing/deleting: the person who logged it or the lawyer; the clerk
+    touching another's entry gets the "Needs a lawyer" block + audit
+    entry. The AI-suggestion approval flow is unchanged. Regression
+    section 22 + DOM smoke cover the full flow end to end.
 
 ## UAT checklist (live browser, as a user — Dec 5, 2026)
 
@@ -250,5 +294,19 @@ untested live flow is unfinished work.
   labels at 390px, nothing truncated or clipped. Any shortfall is a fail,
   not a cosmetic note. Calendar month/week fit at 390px; deadline names
   wrap; header profile switcher fits.
+- Chart axes: every bar chart in every fin view carries a scale — Matter
+  financials work breakdown ($ scale), Work analytics split (hours
+  scale) and top activities ($ scale) included.
+- Desktop wrap: at a narrower desktop width, long row names and metas
+  wrap instead of clipping mid-word; the fin totals footnote and the
+  matter timeline read in full.
+- FR: calendar weekday headers read dim. lun. mar. mer. jeu. ven. sam.;
+  Step 3 chip reads "Dans 3 jours".
+- Log time (matter-wise time docketing): open the wizard from the Time
+  Ledger, pick Chen → Research → 09:00–11:00 today, confirm the live
+  $600 and the review, and see the entry in Chen's ledger as Invoiced;
+  switch the ledger filter to All matters and see every matter's entries
+  with per-matter totals; log 1 h on Adeyemi and confirm it lands as
+  Non-billable by arrangement, $0, never billed.
 - Phone-only (never claimed verified from the VM): 390px overflow check
   beyond headless, swipe feel on a real phone.

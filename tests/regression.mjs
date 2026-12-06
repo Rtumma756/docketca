@@ -9,8 +9,8 @@ import {
 } from "../rules.js";
 import { STRINGS } from "../i18n.js";
 import { buildSeed } from "../seed.js";
-import { summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway, retainerSummary, summarizeBI, RATES, entryDollars, isPossibleDuplicate } from "../finance.js";
-import { canDo, LAWYER_ONLY_ACTIONS, roleLabelKey } from "../permissions.js";
+import { summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway, retainerSummary, summarizeBI, RATES, entryDollars, entryBilling, isPossibleDuplicate, buildTimeEntry, findOverlap, ledgerEntries } from "../finance.js";
+import { canDo, LAWYER_ONLY_ACTIONS, roleLabelKey, canEditEntry } from "../permissions.js";
 
 let pass = 0, fail = 0;
 function check(name, cond, extra = "") {
@@ -306,7 +306,7 @@ for (const jur of ["BC", "AB", "FC"]) {
   const clerk = s.users.find((u) => u.role === "Law Clerk");
   check("seed has a Law Clerk user (P. Nair, u-nair)", !!clerk && clerk.id === "u-nair" && clerk.name === "P. Nair", clerk ? `${clerk.id} ${clerk.name}` : "none");
   check("seed has 5 users (clerk added, none replaced)", s.users.length === 5, `got ${s.users.length}`);
-  check("seed version is 2 (clean seed incl. clerk)", s.version === 2, `got ${s.version}`);
+  check("seed version is 3 (clean seed incl. clerk)", s.version === 3, `got ${s.version}`);
   check("lawyer-only actions are exactly the four", LAWYER_ONLY_ACTIONS.length === 4 && ["approveReplenishment", "verifyCritical", "acceptRuleChange", "approveSuggestion"].every((a) => LAWYER_ONLY_ACTIONS.includes(a)), LAWYER_ONLY_ACTIONS.join(","));
   // Clerk CAN do docketing work.
   for (const a of ["addDeadline", "confirmChart", "confirmReview", "markDone", "snooze", "logTime", "viewWhy", "viewFinancials", "rejectSuggestion", "draftReplenishment"]) {
@@ -335,6 +335,110 @@ for (const jur of ["BC", "AB", "FC"]) {
   check("block message names the lawyer profile", STRINGS.en.needsLawyer.includes("switch to the lawyer profile"));
   const html2 = fs.readFileSync(new URL("../index.html", import.meta.url), "utf-8");
   check("header has the profile switcher", html2.includes('id="profile-switcher"'));
+}
+// ---- 21. Residual round (Dec 5, 6:40pm UAT): axes on the last two bar
+// charts, desktop wrap (not ellipsis), FR weekday headers + chip ----
+{
+  const finSrc3 = fs.readFileSync(new URL("../fin.js", import.meta.url), "utf-8");
+  const axisUses = finSrc3.split("breakAxisHTML(").length - 1;
+  check("breakAxisHTML helper exists in fin.js", finSrc3.includes("function breakAxisHTML(max, fmtFn)"));
+  check("breakAxisHTML used at 3 call sites (view-1 breakdown, view-3 split, view-3 top activities)", axisUses === 4, `got ${axisUses} occurrences (def + calls)`);
+  check("view-1 breakdown axis is in dollars (view.total)", finSrc3.includes("breakAxisHTML(view.total, fmtCAD)"));
+  check("view-3 split axis is in hours (splitMax)", finSrc3.includes("breakAxisHTML(splitMax, fmtHours)"));
+  check("view-3 top-activities axis is in dollars (top[0])", finSrc3.includes("breakAxisHTML(entryDollars(top[0]), fmtCAD)"));
+  // FR weekday headers: 7 short forms, French, distinct from EN.
+  check("EN calDow is Sun..Sat", JSON.stringify(STRINGS.en.calDow) === JSON.stringify(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]));
+  check("FR calDow is dim. lun. mar. mer. jeu. ven. sam.", JSON.stringify(STRINGS.fr.calDow) === JSON.stringify(["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."]));
+  check("FR step-3 chip reads natural French (Dans 3 jours, not Pour dans)", STRINGS.fr.step3Chip === "Dans 3 jours");
+  const appSrc3 = fs.readFileSync(new URL("../app.js", import.meta.url), "utf-8");
+  check("calendar headers use the i18n weekdays (no hardcoded Sun/Mon)", !appSrc3.includes('"Sun", "Mon"') && (appSrc3.match(/L\("calDow"\)/g) || []).length === 2);
+  check("storage key is docketca-v3", appSrc3.includes('const KEY = "docketca-v3"'));
+  // Desktop wrap: the base row rules wrap; only the <=480px query keeps
+  // the meta ellipsis (space genuinely tight there). Calendar chips keep
+  // theirs (not touched here).
+  const css = fs.readFileSync(new URL("../styles.css", import.meta.url), "utf-8");
+  const baseCss = css.split("@media (max-width: 480px)")[0];
+  check("base .dl-name wraps (no nowrap/ellipsis)", /\.dl-name \{[^}]*white-space: normal/.test(baseCss) && !/\.dl-name \{[^}]*text-overflow: ellipsis/.test(baseCss));
+  check("base .dl-meta wraps (no nowrap/ellipsis)", /\.dl-meta \{[^}]*white-space: normal/.test(baseCss) && !/\.dl-meta \{[^}]*text-overflow: ellipsis/.test(baseCss));
+  const phoneCss = css.split("@media (max-width: 480px)")[1] || "";
+  check("phone width keeps the .dl-meta ellipsis", /\.dl-meta \{[^}]*text-overflow: ellipsis/.test(phoneCss));
+  check("calendar chips keep their ellipsis", css.includes(".cal-chip") && /cal-chip \{[^}]*text-overflow: ellipsis/.test(css));
+}
+// ---- 22. Matter-wise time docketing (Dec 5 residual round) ----
+{
+  const s = buildSeed();
+  const chen = s.matters.find((m) => m.id === "m-chen");
+  const patel = s.matters.find((m) => m.id === "m-patel");
+  const adeyemi = s.matters.find((m) => m.id === "m-adeyemi");
+  // Rates, verified from the seed figures: the seed prices work by
+  // activity, not by matter. Chen has no single $300/h rate — $300/h is
+  // the Research rate (Chen's largest block: 12.5 h / $3,750).
+  check("Chen hourlyRate is $300 (Research rate, largest block)", chen.hourlyRate === 300, `got ${chen.hourlyRate}`);
+  check("Patel hourlyRate is $300 (Research rate, largest block)", patel.hourlyRate === 300, `got ${patel.hourlyRate}`);
+  check("Adeyemi has no hourly rate (Fixed fee)", adeyemi.hourlyRate === null);
+  check("Chen fee arrangement is Hourly", chen.feeArrangement === "Hourly");
+  check("Adeyemi fee arrangement is Fixed fee", adeyemi.feeArrangement === "Fixed fee");
+  check("RATES: Research $300, Court prep $400, Client comm $250, Drafting $400, Admin $200",
+    RATES.Research === 300 && RATES["Court prep"] === 400 && RATES["Client comm"] === 250 && RATES.Drafting === 400 && RATES.Admin === 200);
+  check("Chen seeded Research entries are all $300/h", s.finance["m-chen"].entries.filter((e) => e.category === "Research").every((e) => entryDollars(e) === e.hours * 300));
+  const today = "2026-12-05";
+  // Range mode: 09:00–11:00 Research on Chen → 2 h, $600, Billable/Invoiced.
+  const r1 = buildTimeEntry({ matter: chen, category: "Research", item: "Smoke research", date: today, startMin: 540, endMin: 660, owner: "u-patel", status: "Billable", today });
+  check("range entry builds (2 h Research)", r1.ok && r1.entry.hours === 2, JSON.stringify(r1));
+  check("range entry amount is $600 (2 h × $300/h Research)", r1.ok && entryDollars(r1.entry) === 600);
+  check("range entry is Billable → Invoiced", r1.ok && r1.entry.status === "Billable" && r1.entry.billing === "Invoiced");
+  check("range entry keeps start/end (first-class docket record)", r1.ok && r1.entry.startMin === 540 && r1.entry.endMin === 660 && r1.entry.owner === "u-patel" && r1.entry.date === today);
+  // Duration mode: 90 min Drafting → 1.5 h, $600 (activity rate $400/h).
+  const r2 = buildTimeEntry({ matter: chen, category: "Drafting", item: "Draft memo", date: today, durationMin: 90, owner: "u-patel", status: "Billable", today });
+  check("duration entry builds (1.5 h Drafting)", r2.ok && r2.entry.hours === 1.5, JSON.stringify(r2));
+  check("duration entry amount is $600 (1.5 h × $400/h Drafting)", r2.ok && entryDollars(r2.entry) === 600);
+  check("duration-only entry carries no time range", r2.ok && r2.entry.startMin === undefined && r2.entry.endMin === undefined);
+  // Duration mode rounds to 0.01 h: 25 min → 0.42 h, $126 at $300/h.
+  const r2b = buildTimeEntry({ matter: chen, category: "Research", item: "Quick call", date: today, durationMin: 25, owner: "u-patel", status: "Billable", today });
+  check("25 min rounds to 0.42 h ($126)", r2b.ok && r2b.entry.hours === 0.42 && entryDollars(r2b.entry) === 126, JSON.stringify(r2b));
+  // Unbilled status keeps its bucket.
+  const r2c = buildTimeEntry({ matter: chen, category: "Research", item: "Internal memo", date: today, durationMin: 60, owner: "u-patel", status: "Unbilled", today });
+  check("Unbilled entry stays Unbilled ($300 in the unbilled bucket)", r2c.ok && r2c.entry.status === "Unbilled" && r2c.entry.billing === "Unbilled" && entryDollars(r2c.entry) === 300);
+  // Validations, plain-words error keys.
+  check("end before start is blocked", buildTimeEntry({ matter: chen, category: "Research", item: "x", date: today, startMin: 660, endMin: 540, owner: "u-patel", today }).error === "twErrEndAfterStart");
+  check("end equal to start is blocked", buildTimeEntry({ matter: chen, category: "Research", item: "x", date: today, startMin: 540, endMin: 540, owner: "u-patel", today }).error === "twErrEndAfterStart");
+  check("zero duration is blocked", buildTimeEntry({ matter: chen, category: "Research", item: "x", date: today, durationMin: 0, owner: "u-patel", today }).error === "twErrDuration");
+  check("future date is blocked", buildTimeEntry({ matter: chen, category: "Research", item: "x", date: "2026-12-06", startMin: 540, endMin: 600, owner: "u-patel", today }).error === "twErrFutureDate");
+  check("today is allowed", buildTimeEntry({ matter: chen, category: "Research", item: "x", date: today, startMin: 540, endMin: 600, owner: "u-patel", today }).ok === true);
+  check("missing item is blocked", buildTimeEntry({ matter: chen, category: "Research", item: "   ", date: today, durationMin: 60, owner: "u-patel", today }).error === "twErrItem");
+  check("missing activity is blocked", buildTimeEntry({ matter: chen, category: null, item: "x", date: today, durationMin: 60, owner: "u-patel", today }).error === "twErrCategory");
+  check("missing matter is blocked", buildTimeEntry({ matter: null, category: "Research", item: "x", date: today, durationMin: 60, owner: "u-patel", today }).error === "twErrMatter");
+  // Fixed fee: time is non-billable by arrangement, amount $0 — never billed.
+  const r3 = buildTimeEntry({ matter: adeyemi, category: "Research", item: "Research grounds", date: today, startMin: 540, endMin: 660, owner: "u-patel", status: "Billable", today });
+  check("Fixed-fee entry is Non-billable by arrangement (not Billable)", r3.ok && r3.entry.status === "Non-billable" && r3.entry.byArrangement === "Fixed fee", JSON.stringify(r3));
+  check("Fixed-fee entry amount is $0", r3.ok && entryDollars(r3.entry) === 0 && r3.entry.billing === "—");
+  const contingency = { ...chen, feeArrangement: "Contingency", hourlyRate: null };
+  const r3b = buildTimeEntry({ matter: contingency, category: "Drafting", item: "Draft claim", date: today, durationMin: 60, owner: "u-patel", status: "Billable", today });
+  check("Contingency entry is Non-billable by arrangement", r3b.ok && r3b.entry.status === "Non-billable" && r3b.entry.byArrangement === "Contingency");
+  // Overlap: same person, same day, overlapping range warns; the rest don't.
+  const existing = [
+    { id: "te-a", date: today, item: "Morning research", category: "Research", hours: 2, status: "Billable", owner: "u-patel", billing: "Invoiced", startMin: 540, endMin: 660 },
+    { id: "te-b", date: today, item: "Afternoon drafting", category: "Drafting", hours: 2, status: "Billable", owner: "u-patel", billing: "Invoiced", startMin: 780, endMin: 900 },
+  ];
+  check("overlap found (10:00–12:00 vs 09:00–11:00)", findOverlap(existing, { owner: "u-patel", date: today, startMin: 600, endMin: 720 })?.id === "te-a");
+  check("back-to-back does not overlap (11:00–13:00)", findOverlap(existing, { owner: "u-patel", date: today, startMin: 660, endMin: 780 }) === null);
+  check("different person does not overlap", findOverlap(existing, { owner: "u-tremblay", date: today, startMin: 600, endMin: 720 }) === null);
+  check("different day does not overlap", findOverlap(existing, { owner: "u-patel", date: "2026-12-06", startMin: 600, endMin: 720 }) === null);
+  check("duration-only (no range) never overlaps", findOverlap(existing, { owner: "u-patel", date: today, startMin: null, endMin: null }) === null);
+  // Matter filter: All gathers every matter's entries, tagged; one matter only its own.
+  const all = ledgerEntries(s.matters, s.finance, "All");
+  check("All matters gathers 28 entries (17 Chen + 6 Patel + 5 Adeyemi)", all.length === 28, `got ${all.length}`);
+  check("All entries carry their matter", all.every((e) => e.matterId && e.matterName));
+  const chenOnly = ledgerEntries(s.matters, s.finance, "m-chen");
+  check("Chen filter gives only Chen's 17 entries", chenOnly.length === 17 && chenOnly.every((e) => e.matterId === "m-chen"));
+  const chenSum = summarizeFinance(chenOnly, chen ? 15000 : 0, 0);
+  check("Chen ledger totals reconcile ($11,500 + $2,350 = $13,850)", chenSum.billed === 11500 && chenSum.unbilled === 2350 && chenSum.total === 13850);
+  // Edit/delete gate: lawyer any, owner own, nobody else another's.
+  check("lawyer can edit any entry", canEditEntry("Lawyer", "u-patel", "u-tremblay") === true);
+  check("owner can edit their own entry", canEditEntry("Law Clerk", "u-nair", "u-nair") === true);
+  check("clerk cannot edit another's entry", canEditEntry("Law Clerk", "u-tremblay", "u-nair") === false);
+  check("paralegal cannot edit another's entry", canEditEntry("Paralegal", "u-tremblay", "u-patel") === false);
+  check("lawyer can delete any entry", canEditEntry("Lawyer", "u-nair", "u-tremblay") === true);
 }
 // ---- 18. Syntax: all JS files parse ----
 for (const f of ["rules.js", "i18n.js", "seed.js", "finance.js", "app.js", "fin.js", "permissions.js"]) {

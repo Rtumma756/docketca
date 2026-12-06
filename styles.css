@@ -130,8 +130,14 @@ label small { display: block; font-weight: 400; margin-top: 4px; }
 .dl-check { width: 44px; height: 44px; border: 2px solid #cbd5e1; border-radius: 8px; background: #fff; font-size: 20px; color: var(--green); display: flex; align-items: center; justify-content: center; padding: 0; }
 .dl-check[aria-checked="true"] { background: var(--green-soft); border-color: var(--green); }
 .dl-main { min-width: 0; }
-.dl-name { font-weight: 700; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dl-meta { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Row names and metas WRAP at desktop width: at 800–1100px the two-column
+   Today layout narrows the name column and the old nowrap+ellipsis cut
+   long matter/court strings mid-word ("Limitation period — basic 2 years
+   from discovery", "Chen v. Northview Holdings · Ontario Superior Court
+   of Justice"). The ellipsis survives only at phone width (<=480px),
+   where space is genuinely tight. Calendar chips keep their ellipsis. */
+.dl-name { font-weight: 700; font-size: 14.5px; white-space: normal; overflow: visible; overflow-wrap: break-word; }
+.dl-meta { color: var(--muted); font-size: 13px; white-space: normal; overflow: visible; overflow-wrap: break-word; }
 .dl-tags { display: flex; gap: 6px; margin-top: 3px; flex-wrap: wrap; }
 .tag { font-size: 11px; font-weight: 700; border-radius: 999px; padding: 2px 8px; letter-spacing: .01em; }
 .tag.critical { background: #fee4e2; color: #b42318; }
@@ -310,6 +316,7 @@ th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spa
   .step-card.active { display: block; }
   .dl-row { grid-template-columns: 44px minmax(0, 1fr) auto; }
   .dl-name { white-space: normal; overflow: visible; }
+  .dl-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .dl-date { grid-column: 2; grid-row: 2; text-align: left; }
   .dl-row .avatar { display: none; }
   .dl-done-btn { grid-column: 3; grid-row: 1 / span 2; }

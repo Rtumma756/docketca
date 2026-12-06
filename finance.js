@@ -60,6 +60,66 @@ export function entryBilling(e) {
   return e.billing || (e.status === "Billable" ? "Invoiced" : "Unbilled");
 }
 
+// ---- Matter-wise time docketing: build a real docket entry ----
+// Amounts use the activity rates (RATES) — the same rates every seeded
+// entry uses. A matter's hourlyRate is its standard/reference rate, not
+// the amount engine: the seed prices work by activity, so a single
+// matter-wide rate would make new entries inconsistent with the seeded
+// entries of the same activity. Verified from the seed: Chen has no
+// single $300/h rate — $300/h is the Research rate (Chen's largest
+// activity block, 12.5 h / $3,750); Court prep and Drafting are $400/h,
+// Client comm $250/h, Admin $200/h.
+export function buildTimeEntry({ matter, category, item, date, startMin, endMin, durationMin, owner, status, today }) {
+  if (!matter) return { ok: false, error: "twErrMatter" };
+  if (!CATEGORIES.includes(category)) return { ok: false, error: "twErrCategory" };
+  if (!String(item || "").trim()) return { ok: false, error: "twErrItem" };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "")) return { ok: false, error: "twErrDate" };
+  if (today && date > today) return { ok: false, error: "twErrFutureDate" };
+  let minutes = null;
+  if (startMin != null && endMin != null) {
+    if (!(endMin > startMin)) return { ok: false, error: "twErrEndAfterStart" };
+    minutes = endMin - startMin;
+  } else if (durationMin != null) {
+    minutes = durationMin;
+  } else {
+    return { ok: false, error: "twErrDuration" };
+  }
+  if (!(minutes > 0)) return { ok: false, error: "twErrDuration" };
+  const hours = Math.round((minutes / 60) * 100) / 100;
+  // Fixed-fee / Contingency matters never bill time: it is recorded as
+  // non-billable by arrangement, amount $0 — never silently billed.
+  const byArrangement = matter.feeArrangement && matter.feeArrangement !== "Hourly" ? matter.feeArrangement : null;
+  const finalStatus = byArrangement ? "Non-billable" : (status || "Billable");
+  const entry = {
+    id: `te-${Date.now()}`,
+    date, item: String(item).trim(), category, hours,
+    status: finalStatus, owner,
+    billing: finalStatus === "Billable" ? "Invoiced" : finalStatus === "Unbilled" ? "Unbilled" : "—",
+  };
+  if (startMin != null && endMin != null) { entry.startMin = startMin; entry.endMin = endMin; }
+  if (byArrangement) entry.byArrangement = byArrangement;
+  return { ok: true, entry };
+}
+
+// Overlap check: same person, same day, overlapping time ranges. A warning,
+// never a block — the caller shows it and lets the user confirm anyway.
+// Duration-only entries carry no range, so they never overlap.
+export function findOverlap(entries, { owner, date, startMin, endMin }) {
+  if (startMin == null || endMin == null) return null;
+  return entries.find((e) => e.owner === owner && e.date === date && e.startMin != null && e.endMin != null && startMin < e.endMin && endMin > e.startMin) || null;
+}
+
+// Time Ledger entries across matters, each tagged with its matter — the
+// ledger's matter filter (All matters + each matter) reads this.
+export function ledgerEntries(matters, finance, matterId) {
+  const out = [];
+  for (const m of matters) {
+    if (matterId !== "All" && m.id !== matterId) continue;
+    for (const e of (finance[m.id] || { entries: [] }).entries) out.push({ ...e, matterId: m.id, matterName: m.name });
+  }
+  return out;
+}
+
 // Possible-duplicate check for an AI-suggested entry against the ledger.
 // Exact same date + description is a duplicate; so is the same work
 // category with at least two shared content words (e.g. a suggestion

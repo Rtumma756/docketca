@@ -3,9 +3,10 @@
 // passed it. This module imports shared helpers/state from app.js (circular
 // import, resolved at runtime — neither module reads the other's bindings
 // during evaluation).
-import { $, esc, L, save, log, toast, user, matter, renderReports, renderMatterDocket, showView, S, currentMatterId, blockIfLawyerOnly, lawyerOnlyTag } from "./app.js";
+import { $, esc, L, save, log, toast, user, matter, renderReports, renderMatterDocket, showView, S, currentMatterId, blockIfLawyerOnly, denyWithLawyerBlock, currentRole, lawyerOnlyTag } from "./app.js";
 import { iso, addCalDays } from "./rules.js";
-import { RATES, CATEGORIES, SHORT_LABELS, summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway, retainerSummary, summarizeBI, entryBilling, fmtCAD, fmtHours, entryDollars, isPossibleDuplicate } from "./finance.js";
+import { RATES, CATEGORIES, SHORT_LABELS, summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway, retainerSummary, summarizeBI, entryBilling, fmtCAD, fmtHours, entryDollars, isPossibleDuplicate, buildTimeEntry, findOverlap, ledgerEntries } from "./finance.js";
+import { canEditEntry } from "./permissions.js";
 
 // ---------- MATTER FINANCIALS (benchmark: "Matter financial intelligence") ----------
 // One ledger per matter is the source of truth: billed + unbilled = total
@@ -14,7 +15,10 @@ import { RATES, CATEGORIES, SHORT_LABELS, summarizeFinance, summarizeFinanceFull
 // financials, ledger, analytics, retainer tracking, firm-wide BI.
 let finView = 1;
 let finFilter = { category: "All", period: "Year", owner: "All", status: "All" };
-let finLogOpen = false;
+// Time Ledger matter filter: null = the current matter, "All" = all
+// matters, otherwise a matter id. Scope-only: the header still shows the
+// current matter, but the ledger card and its totals line name the scope.
+let finLedgerMatter = null;
 // Firm-wide BI slice state — shared by Matter view 5 and the Reports screen,
 // so both always show the same numbers for the same slice.
 let biSlice = { lawyer: "All", practiceArea: "All", category: "All", periodDays: 365, status: "All", billing: "All", matterId: null };
@@ -94,38 +98,250 @@ function wireSliceChips(m) {
   host.querySelectorAll("#fin-period-chips .chip").forEach((c) => c.addEventListener("click", () => { finFilter.period = c.dataset.period; renderFinancials(m); }));
 }
 
-function logFormHTML() {
-  return `<div id="fin-log-form" class="fin-log-form ${finLogOpen ? "" : "hidden"}">
-        <label>${esc(L("date"))}<input type="date" id="fin-log-date" value="${iso(new Date())}"></label>
-        <label>${esc(L("filterWorkItem"))}<select id="fin-log-cat">${CATEGORIES.map((c) => `<option>${esc(c)}</option>`).join("")}</select></label>
-        <label>${esc(L("workItem"))}<input type="text" id="fin-log-item" placeholder="e.g. Draft factum"></label>
-        <label>${esc(L("hours"))}<input type="number" id="fin-log-hours" min="0.25" step="0.25" value="1"></label>
-        <label>${esc(L("status"))}<select id="fin-log-status"><option>Billable</option><option>Unbilled</option><option>Non-billable</option></select></label>
-        <div class="row-actions"><button class="primary-btn" id="fin-log-save">${esc(L("save"))}</button><button class="ghost-btn" id="fin-log-cancel">${esc(L("cancel"))}</button></div>
-      </div>`;
+// ---- Matter-wise time docketing wizard ("Log time" / "Docket time") ----
+// Four steps: 1 Matter → 2 Activity → 3 Time → 4 Review + confirm.
+// The entry is a first-class docket record (matter, activity, date,
+// start/end, duration, amount, who logged it) and lands in the one
+// ledger, so every financial view picks it up. Replaces the old inline
+// log form: the old form had no matter picker, no real time selector,
+// and never showed the amount.
+let tw = null; // wizard state, null when closed
+
+function twToMin(v) {
+  if (!v) return null;
+  const [h, m] = v.split(":").map((x) => parseInt(x, 10));
+  if (Number.isNaN(h) || Number.isNaN(m)) return null;
+  return h * 60 + m;
 }
-function wireLogForm(m, fin) {
-  const btn = $("fin-log-btn");
-  if (btn) btn.onclick = () => { finLogOpen = !finLogOpen; renderFinancials(m); };
-  const saveBtn = $("fin-log-save");
-  if (saveBtn) saveBtn.onclick = () => {
-    const item = $("fin-log-item").value.trim();
-    const hours = parseFloat($("fin-log-hours").value);
-    if (!item || !(hours > 0)) { toast(L("workItem") + " / " + L("hours")); return; }
-    const status = $("fin-log-status").value;
-    // A Billable entry is invoiced by definition: there is no UI path that
-    // invoices logged time, so logging it as Billable must not land it in
-    // the Unbilled bucket. Billable → billing "Invoiced" (outstanding);
-    // Unbilled stays Unbilled; Non-billable has no billing state.
-    fin.entries.push({ id: `te-${Date.now()}`, date: $("fin-log-date").value, item, category: $("fin-log-cat").value, hours, status, owner: S.currentUserId, billing: status === "Billable" ? "Invoiced" : (status === "Unbilled" ? "Unbilled" : "—") });
-    save();
-    log(`Logged time for ${m.name}: ${item} — ${hours} h (${status})`, m.id);
-    finLogOpen = false;
-    renderFinancials(m);
-    toast(L("logTime") + " ✓");
+function twFromMin(min) {
+  if (min == null) return "";
+  return `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+}
+function twMatter() { return matter(tw.matterId); }
+function twArrangementNote(m) {
+  if (!m) return "";
+  if (m.feeArrangement === "Fixed fee") return `<div class="fin-alert amber">${esc(L("twFixedFeeNote"))}</div>`;
+  if (m.feeArrangement === "Contingency") return `<div class="fin-alert amber">${esc(L("twContingencyNote"))}</div>`;
+  return "";
+}
+function twDraftMinutes() {
+  if (tw.mode === "range") {
+    const s = twToMin(tw.start), e = twToMin(tw.end);
+    if (s == null || e == null) return null;
+    return e - s;
+  }
+  return (parseFloat(tw.durH) || 0) * 60 + (parseFloat(tw.durM) || 0);
+}
+// Build the entry as the wizard currently stands. Validation errors
+// surface as the error key; the caller toasts it.
+function twDraftEntry() {
+  return buildTimeEntry({
+    matter: twMatter(), category: tw.category, item: tw.item, date: tw.date,
+    startMin: tw.mode === "range" ? twToMin(tw.start) : null,
+    endMin: tw.mode === "range" ? twToMin(tw.end) : null,
+    durationMin: tw.mode === "duration" ? twDraftMinutes() : null,
+    owner: S.currentUserId, status: tw.status, today: iso(new Date()),
+  });
+}
+// Overlap warning for the current draft (range mode only, same person,
+// same day) — shown, never blocking. The entry being edited is excluded.
+function twOverlap() {
+  if (!tw || tw.mode !== "range") return null;
+  const s = twToMin(tw.start), e = twToMin(tw.end);
+  if (s == null || e == null || !(e > s)) return null;
+  const fin = finOf(twMatter());
+  const others = fin.entries.filter((x) => !tw.editingId || x.id !== tw.editingId);
+  return findOverlap(others, { owner: S.currentUserId, date: tw.date, startMin: s, endMin: e });
+}
+function twRefreshLive() {
+  const live = $("tw-live");
+  if (!live) return;
+  const built = twDraftEntry();
+  const ov = twOverlap();
+  if (!built.ok) { live.innerHTML = `<p class="hint">${esc(L(built.error))}</p>`; return; }
+  const e = built.entry;
+  live.innerHTML = `<p><strong>${esc(L("twDuration"))}: ${fmtHours(e.hours)} · ${esc(L("twRate"))}: ${fmtCAD(RATES[tw.category])}/h · ${esc(L("twAmount"))}: ${fmtCAD(entryDollars(e))}</strong> (${esc(entryBilling(e))}${e.byArrangement ? ` · ${esc(L("twByArrangement"))}` : ""})</p>${ov ? `<div class="fin-alert amber">⚠ ${esc(L("twOverlapWarn"))}</div>` : ""}`;
+}
+function twCollectStep() {
+  if (!tw) return;
+  if (tw.step === 1) { const el = $("tw-matter"); if (el) tw.matterId = el.value; }
+  if (tw.step === 2) { const el = $("tw-item"); if (el) tw.item = el.value; }
+  if (tw.step === 3) {
+    const d = $("tw-date"); if (d) tw.date = d.value;
+    const s = $("tw-start"); if (s) tw.start = s.value;
+    const e = $("tw-end"); if (e) tw.end = e.value;
+    const h = $("tw-dur-h"); if (h) tw.durH = h.value;
+    const mm = $("tw-dur-m"); if (mm) tw.durM = mm.value;
+    const st = $("tw-status"); if (st) tw.status = st.value;
+  }
+}
+function twValidateStep() {
+  if (tw.step === 1 && !tw.matterId) return "twErrMatter";
+  if (tw.step === 2) {
+    if (!tw.category) return "twErrCategory";
+    twCollectStep();
+    if (!String(tw.item || "").trim()) return "twErrItem";
+  }
+  if (tw.step === 3) {
+    twCollectStep();
+    const built = twDraftEntry();
+    if (!built.ok) return built.error;
+  }
+  return null;
+}
+function twFeeLine(m) {
+  if (!m) return "";
+  if (m.feeArrangement === "Hourly") return `${esc(L("feeHourly"))}${m.hourlyRate != null ? ` · ${esc(L("twStandardRate"))} ${fmtCAD(m.hourlyRate)}/h` : ""}`;
+  if (m.feeArrangement === "Fixed fee") return esc(L("feeFixed"));
+  return esc(L("feeContingency"));
+}
+function renderTimeStep() {
+  const host = $("tw-body");
+  const m = twMatter();
+  const steps = [L("twStepMatter"), L("twStepActivity"), L("twStepTime"), L("twStepReview")];
+  const head = `<div class="chips">${steps.map((s, i) => `<span class="chip ${tw.step === i + 1 ? "active" : ""}">${i + 1}. ${esc(s)}</span>`).join("")}</div>`;
+  let body = "";
+  if (tw.step === 1) {
+    body = `
+      <label>${esc(L("twStepMatter"))}<select id="tw-matter" ${tw.editingId ? "disabled" : ""}>
+        ${S.matters.map((x) => `<option value="${esc(x.id)}" ${x.id === tw.matterId ? "selected" : ""}>${esc(x.name)} — ${esc(x.number)}</option>`).join("")}
+      </select></label>
+      ${m ? `<p class="hint">${esc(L("feeArrangement"))}: ${twFeeLine(m)}</p>` : ""}
+      ${twArrangementNote(m)}`;
+  } else if (tw.step === 2) {
+    body = `
+      <h3>${esc(L("twStepActivity"))}</h3>
+      <div class="chips" id="tw-cats">${CATEGORIES.map((c) => `<button class="chip ${tw.category === c ? "active" : ""}" data-tw-cat="${esc(c)}">${esc(c)}</button>`).join("")}</div>
+      <label>${esc(L("workItem"))}<input type="text" id="tw-item" value="${esc(tw.item)}" placeholder="e.g. Draft factum"></label>
+      <p class="hint">${esc(m?.name || "")}</p>`;
+  } else if (tw.step === 3) {
+    const fixed = m && m.feeArrangement !== "Hourly";
+    body = `
+      <label>${esc(L("date"))}<input type="date" id="tw-date" value="${esc(tw.date)}"></label>
+      <div class="chips" id="tw-mode">
+        <button class="chip ${tw.mode === "range" ? "active" : ""}" data-tw-mode="range">${esc(L("twModeRange"))}</button>
+        <button class="chip ${tw.mode === "duration" ? "active" : ""}" data-tw-mode="duration">${esc(L("twModeDuration"))}</button>
+      </div>
+      ${tw.mode === "range" ? `
+        <label>${esc(L("twStartTime"))}<input type="time" id="tw-start" value="${esc(tw.start)}"></label>
+        <label>${esc(L("twEndTime"))}<input type="time" id="tw-end" value="${esc(tw.end)}"></label>` : `
+        <label>${esc(L("twDurationHours"))}<input type="number" id="tw-dur-h" min="0" max="23" step="0.25" value="${esc(tw.durH)}"></label>
+        <label>${esc(L("twDurationMinutes"))}<input type="number" id="tw-dur-m" min="0" max="59" step="5" value="${esc(tw.durM)}"></label>`}
+      ${fixed ? twArrangementNote(m) : `<label>${esc(L("status"))}<select id="tw-status">
+        ${["Billable", "Unbilled", "Non-billable"].map((st) => `<option ${tw.status === st ? "selected" : ""}>${st}</option>`).join("")}
+      </select></label>`}
+      <div id="tw-live"></div>`;
+  } else {
+    const built = twDraftEntry();
+    const ov = twOverlap();
+    body = `
+      <div class="card">
+        <p><strong>${esc(m?.name || "")}</strong> · ${esc(m?.number || "")}</p>
+        <p>${esc(tw.category || "")} — ${esc(tw.item)}</p>
+        <p>${esc(tw.date)}${tw.mode === "range" ? ` · ${esc(tw.start)} – ${esc(tw.end)}` : ""}</p>
+        ${built.ok ? `<p>${esc(L("twDuration"))}: ${fmtHours(built.entry.hours)} · ${esc(L("twRate"))}: ${fmtCAD(RATES[tw.category])}/h · ${esc(L("twAmount"))}: <strong>${fmtCAD(entryDollars(built.entry))}</strong></p>
+        <p>${esc(L("twBilling"))}: ${esc(entryBilling(built.entry))}${built.entry.byArrangement ? ` · ${esc(L("twByArrangement"))} (${esc(built.entry.byArrangement)})` : ""}</p>` : `<p class="hint">${esc(L(built.error))}</p>`}
+      </div>
+      ${ov ? `<div class="fin-alert amber">⚠ ${esc(L("twOverlapWarn"))}</div>` : ""}`;
+  }
+  host.innerHTML = head + body + `
+    <div class="row-actions">
+      ${tw.step > 1 ? `<button class="ghost-btn" id="tw-back">${esc(L("back"))}</button>` : ""}
+      <button class="ghost-btn" id="tw-cancel">${esc(L("cancel"))}</button>
+      ${tw.step < 4 ? `<button class="primary-btn" id="tw-next">${esc(L("next"))}</button>` : `<button class="primary-btn" id="tw-confirm">${esc(tw.editingId ? L("save") : L("confirm"))}</button>`}
+    </div>`;
+  wireTimeStep();
+}
+function wireTimeStep() {
+  const cancel = $("tw-cancel");
+  if (cancel) cancel.onclick = () => { tw = null; $("time-sheet").classList.add("hidden"); };
+  const back = $("tw-back");
+  if (back) back.onclick = () => { twCollectStep(); tw.step--; renderTimeStep(); };
+  const next = $("tw-next");
+  if (next) next.onclick = () => {
+    const err = twValidateStep();
+    if (err) { toast(L(err)); return; }
+    twCollectStep();
+    tw.step++;
+    renderTimeStep();
   };
-  const cancelBtn = $("fin-log-cancel");
-  if (cancelBtn) cancelBtn.onclick = () => { finLogOpen = false; renderFinancials(m); };
+  const confirm = $("tw-confirm");
+  if (confirm) confirm.onclick = twConfirm;
+  const matterSel = $("tw-matter");
+  if (matterSel) matterSel.onchange = () => { tw.matterId = matterSel.value; renderTimeStep(); };
+  document.querySelectorAll("#tw-cats .chip").forEach((c) => c.addEventListener("click", () => { tw.category = c.dataset.twCat; renderTimeStep(); }));
+  const itemInput = $("tw-item");
+  if (itemInput) itemInput.oninput = () => { tw.item = itemInput.value; };
+  document.querySelectorAll("#tw-mode .chip").forEach((c) => c.addEventListener("click", () => { tw.mode = c.dataset.twMode; twCollectStep(); renderTimeStep(); }));
+  for (const [id, key] of [["tw-date", "date"], ["tw-start", "start"], ["tw-end", "end"], ["tw-dur-h", "durH"], ["tw-dur-m", "durM"]]) {
+    const el = $(id);
+    if (el) el.oninput = () => { tw[key] = el.value; twRefreshLive(); };
+  }
+  const statusSel = $("tw-status");
+  if (statusSel) statusSel.onchange = () => { tw.status = statusSel.value; twRefreshLive(); };
+  if ($("tw-live")) twRefreshLive();
+}
+function twConfirm() {
+  const built = twDraftEntry();
+  if (!built.ok) { toast(L(built.error)); return; }
+  const m = twMatter();
+  const fin = finOf(m);
+  if (tw.editingId) {
+    const idx = fin.entries.findIndex((e) => e.id === tw.editingId);
+    if (idx < 0) { toast(L("twErrMatter")); return; }
+    const prev = fin.entries[idx];
+    fin.entries[idx] = { ...built.entry, id: prev.id, owner: prev.owner };
+    save();
+    log(`Edited time entry for ${m.name}: ${built.entry.item} — ${fmtHours(built.entry.hours)} (${built.entry.status})`, m.id);
+    toast(L("twUpdated") + " ✓");
+  } else {
+    fin.entries.push(built.entry);
+    save();
+    log(`Logged time for ${m.name}: ${built.entry.item} — ${fmtHours(built.entry.hours)} (${built.entry.status}, ${fmtCAD(entryDollars(built.entry))})`, m.id);
+    toast(L("twLogged") + " ✓");
+  }
+  tw = null;
+  $("time-sheet").classList.add("hidden");
+  finView = 2;
+  // Re-render the open matter's financials (the entry may belong to
+  // another matter when the ledger filter shows it — the detail page
+  // must stay on the matter it opened).
+  renderFinancials(matter(currentMatterId) || m);
+}
+function openTimeWizard(matterId, editingEntry) {
+  const m = matter(matterId) || matter(currentMatterId) || S.matters[0];
+  if (editingEntry) {
+    tw = {
+      step: 1, editingId: editingEntry.id, matterId: editingEntry.matterId || m.id,
+      category: editingEntry.category, item: editingEntry.item, date: editingEntry.date,
+      mode: editingEntry.startMin != null ? "range" : "duration",
+      start: twFromMin(editingEntry.startMin) || "09:00", end: twFromMin(editingEntry.endMin) || "10:00",
+      durH: editingEntry.startMin != null ? "" : String(Math.floor(editingEntry.hours)),
+      durM: editingEntry.startMin != null ? "" : String(Math.round((editingEntry.hours % 1) * 60)),
+      status: editingEntry.status,
+    };
+  } else {
+    tw = {
+      step: 1, editingId: null, matterId: m.id,
+      category: null, item: "", date: iso(new Date()),
+      mode: "range", start: "09:00", end: "10:00", durH: "1", durM: "0",
+      status: "Billable",
+    };
+  }
+  $("tw-title").textContent = editingEntry ? L("twEditTitle") : L("twTitle");
+  $("time-sheet").classList.remove("hidden");
+  renderTimeStep();
+}
+function findFinEntry(id) {
+  for (const m of S.matters) {
+    const entry = (S.finance[m.id] || { entries: [] }).entries.find((e) => e.id === id);
+    if (entry) return { matterId: m.id, entry };
+  }
+  return null;
+}
+function wireLogButton(m) {
+  const btn = $("fin-log-btn");
+  if (btn) btn.onclick = () => openTimeWizard(m.id);
 }
 
 // Vertical bar chart: value ON the bar, full label below, units in the
@@ -137,6 +353,15 @@ function vBarChartHTML(byCat, valueFn, unitLabel) {
     const pctH = Math.round((v / maxV) * 100);
     return `<div class="fin-bar-col"><div class="fin-bar-val-top">${v ? fmtHours(v) : "—"}</div><div class="fin-bar" style="height:${Math.max(4, pctH)}%" title="${esc(c)}: ${fmtHours(v)}"></div><div class="fin-bar-label">${esc(SHORT_LABELS[c])}</div></div>`;
   }).join("")}</div></div><p class="hint">${esc(unitLabel)}</p>`;
+}
+
+// Scale axis under a group of .fin-break-row bars — the same treatment
+// the other charts got (0 / half / max, with units). Break bars span the
+// full card width, so the axis does too. fmtFn formats the ticks in the
+// unit the bar widths are scaled in (dollars or hours).
+function breakAxisHTML(max, fmtFn) {
+  const m = Math.max(1, max);
+  return `<div class="fin-axis" data-axis="break"><span>${fmtFn(0)}</span><span>${fmtFn(m / 2)}</span><span>${fmtFn(m)}</span></div>`;
 }
 
 // Horizontal bars: full label + proportional bar + value at the end, with a
@@ -199,43 +424,69 @@ function renderFinView1(m) {
     ${forecastCardHTML(full, fin)}
     <div class="card">
       <div class="fin-analytics-head"><h2>${esc(L("timeAnalytics"))}</h2><button class="ghost-btn" id="fin-log-btn">${esc(L("logTime"))}</button></div>
-      ${logFormHTML()}
       ${sliceChipsHTML()}
       <h3>${esc(L("timeByActivity"))} — ${esc(L("period" + finFilter.period))}</h3>
       ${vBarChartHTML(view.byCat, (c) => c.hours, L("hours"))}
       <h3>${esc(L("workBreakdown"))}</h3>
       ${breakdown}
+      ${breakAxisHTML(view.total, fmtCAD)}
       <p class="hint">${esc(L("finTotals"))}: ${fmtCAD(view.billed)} + ${fmtCAD(view.unbilled)} = ${fmtCAD(view.total)} (${fmtHours(view.hours)}) · ${esc(L("finNonBillNote"))} ${fmtHours(view.nonBillHours)} (${fmtCAD(0)}).</p>
     </div>`;
   wireFinTabs(m);
   wireSliceChips(m);
-  wireLogForm(m, fin);
+  wireLogButton(m);
 }
 
 // ---- View 2: Time ledger (+ AI time-capture approval) ----
-function ledgerRowsHTML(entries) {
+function ledgerRowsHTML(entries, showMatter) {
   return entries.slice().sort((a, b) => b.date.localeCompare(a.date)).map((e) => {
     const st = e.status === "Billable" ? "statusBillable" : e.status === "Unbilled" ? "statusUnbilled" : "statusNonBillable";
     const short = e.status === "Non-billable" ? L("nonBillableShort") : L(st);
     const b = entryBilling(e);
-    return `<div class="fin-ledger-row ledger-wide"><span class="fin-ledger-date">${esc(e.date)}</span><span class="fin-ledger-item"><strong>${esc(user(e.owner || S.currentUserId).name)}</strong> — ${esc(e.item)} <span class="hint">· ${esc(e.category)}</span></span><span class="fin-ledger-hours">${fmtHours(e.hours)} · ${fmtCAD(entryDollars(e))}</span><span class="tag ${e.status === "Billable" ? "verified" : e.status === "Unbilled" ? "review" : "firm"}">${esc(short)}</span><span class="tag ${b === "Paid" ? "verified" : b === "Invoiced" ? "review" : "firm"}">${esc(b === "—" ? "—" : L(b.toLowerCase()))}</span></div>`;
+    return `<div class="fin-ledger-row ledger-wide"><span class="fin-ledger-date">${esc(e.date)}${e.startMin != null && e.endMin != null ? `<br><span class="hint">${esc(twFromMin(e.startMin))}–${esc(twFromMin(e.endMin))}</span>` : ""}</span><span class="fin-ledger-item"><strong>${esc(user(e.owner || S.currentUserId).name)}</strong> — ${esc(e.item)} <span class="hint">· ${esc(e.category)}${showMatter ? ` · ${esc(e.matterName || "")}` : ""}${e.byArrangement ? ` · ${esc(L("twByArrangement"))}` : ""}</span><br><button class="link-btn" data-tw-edit="${esc(e.id)}">${esc(L("twEdit"))}</button> <button class="link-btn" data-tw-del="${esc(e.id)}">${esc(L("twDelete"))}</button></span><span class="fin-ledger-hours">${fmtHours(e.hours)} · ${fmtCAD(entryDollars(e))}</span><span class="tag ${e.status === "Billable" ? "verified" : e.status === "Unbilled" ? "review" : "firm"}">${esc(short)}</span><span class="tag ${b === "Paid" ? "verified" : b === "Invoiced" ? "review" : "firm"}">${esc(b === "—" ? "—" : L(b.toLowerCase()))}</span></div>`;
   }).join("") || `<p class="hint">${esc(L("noResults"))}</p>`;
+}
+function ledgerMatterChipsHTML(m, eff) {
+  return `<div class="chip-scroll" id="fin-matter-chips">
+    <button class="chip ${eff === "All" ? "active" : ""}" data-ledger-matter="All">${esc(L("twAllMatters"))}</button>
+    ${S.matters.map((x) => `<button class="chip ${eff === x.id ? "active" : ""}" data-ledger-matter="${esc(x.id)}">${esc(x.name)}</button>`).join("")}
+  </div>`;
+}
+function ledgerTotalsHTML(entries, eff, m) {
+  const fin = finOf(m);
+  const sum = summarizeFinance(entries, eff === "All" ? 0 : fin.budget, fin.trust);
+  if (eff === "All") {
+    const perMatter = {};
+    for (const e of entries) {
+      const pm = perMatter[e.matterId] || (perMatter[e.matterId] = { name: e.matterName, hours: 0, dollars: 0 });
+      if (e.status !== "Non-billable") { pm.hours += e.hours; pm.dollars += entryDollars(e); }
+    }
+    const lines = Object.values(perMatter).map((pm) => `${esc(pm.name)}: ${fmtHours(pm.hours)} · ${fmtCAD(pm.dollars)}`).join(" · ");
+    return `<p class="hint">${esc(L("twAllMatters"))}: ${fmtHours(sum.hours)} · ${fmtCAD(sum.billed)} + ${fmtCAD(sum.unbilled)} = ${fmtCAD(sum.total)}.</p>${lines ? `<p class="hint">${lines}</p>` : ""}`;
+  }
+  return `<p class="hint">${esc(L("finTotals"))}: ${fmtCAD(sum.billed)} + ${fmtCAD(sum.unbilled)} = ${fmtCAD(sum.total)}.</p>`;
 }
 
 function renderFinView2(m) {
   const fin = finOf(m);
-  const viewEntries = finEntriesFor(m);
+  const eff = finLedgerMatter === "All" ? "All" : (finLedgerMatter || m.id);
+  const days = finFilter.period === "Week" ? 7 : finFilter.period === "Month" ? 30 : 365;
+  const cutoff = iso(addCalDays(new Date(), -days));
+  const viewEntries = ledgerEntries(S.matters, S.finance, eff).filter((e) => e.date >= cutoff
+    && (finFilter.category === "All" || e.category === finFilter.category)
+    && (finFilter.owner === "All" || e.owner === finFilter.owner)
+    && (finFilter.status === "All" || e.status === finFilter.status));
   const pending = (fin.suggested || []).filter((s) => s.status === "pending");
   const decided = (fin.suggested || []).filter((s) => s.status !== "pending");
   const host = $("fin-module");
   host.innerHTML = finHeaderHTML(m) + `
     <div class="card">
       <div class="fin-analytics-head"><h2>${esc(L("ledger"))}</h2><button class="ghost-btn" id="fin-log-btn">${esc(L("logTime"))}</button></div>
-      ${logFormHTML()}
       ${sliceChipsHTML()}
-      <div class="fin-ledger">${ledgerRowsHTML(viewEntries)}</div>
+      ${ledgerMatterChipsHTML(m, eff)}
+      <div class="fin-ledger">${ledgerRowsHTML(viewEntries, eff !== m.id)}</div>
       <p class="hint">${esc(L("billingLegend"))}</p>
-      <p class="hint">${esc(L("finTotals"))}: ${fmtCAD(summarizeFinance(viewEntries, fin.budget, fin.trust).billed)} + ${fmtCAD(summarizeFinance(viewEntries, fin.budget, fin.trust).unbilled)} = ${fmtCAD(summarizeFinance(viewEntries, fin.budget, fin.trust).total)}.</p>
+      ${ledgerTotalsHTML(viewEntries, eff, m)}
     </div>
     <div class="card"><h2>${esc(L("suggestedTitle"))}</h2>
       <p class="hint">${esc(L("suggestedNote"))}</p>
@@ -257,7 +508,32 @@ function renderFinView2(m) {
     </div>`;
   wireFinTabs(m);
   wireSliceChips(m);
-  wireLogForm(m, fin);
+  wireLogButton(m);
+  host.querySelectorAll("#fin-matter-chips .chip").forEach((c) => c.addEventListener("click", () => {
+    finLedgerMatter = c.dataset.ledgerMatter === "All" ? "All" : c.dataset.ledgerMatter;
+    renderFinancials(m);
+  }));
+  // Edit/delete a logged entry: the lawyer can touch any entry; anyone
+  // else only their own. A denied attempt gets the plain-words block +
+  // audit entry, like a lawyer-only block.
+  host.querySelectorAll("[data-tw-edit]").forEach((b) => b.addEventListener("click", () => {
+    const found = findFinEntry(b.dataset.twEdit);
+    if (!found) return;
+    if (!canEditEntry(currentRole(), found.entry.owner, S.currentUserId)) { denyWithLawyerBlock(`edit time entry “${found.entry.item}”`); return; }
+    openTimeWizard(found.matterId, { ...found.entry, matterId: found.matterId });
+  }));
+  host.querySelectorAll("[data-tw-del]").forEach((b) => b.addEventListener("click", () => {
+    const found = findFinEntry(b.dataset.twDel);
+    if (!found) return;
+    if (!canEditEntry(currentRole(), found.entry.owner, S.currentUserId)) { denyWithLawyerBlock(`delete time entry “${found.entry.item}”`); return; }
+    if (!confirm(L("twDeleteConfirm"))) return;
+    const finDel = S.finance[found.matterId];
+    finDel.entries = finDel.entries.filter((e) => e.id !== found.entry.id);
+    save();
+    log(`Deleted time entry for ${matter(found.matterId).name}: ${found.entry.item} — ${fmtHours(found.entry.hours)}`, found.matterId);
+    renderFinancials(m);
+    toast(L("twDeleted") + " ✓");
+  }));
   const approveOne = (id) => {
     const sg = fin.suggested.find((x) => x.id === id);
     if (!sg || sg.status !== "pending") return;
@@ -267,8 +543,8 @@ function renderFinView2(m) {
     const card = host.querySelector(`[data-sg="${id}"]`);
     const hours = parseFloat(card.querySelector(".sg-hours").value) || sg.hours;
     // An approved suggestion is billable time that is now invoiced — the
-    // same rule as the log form: Billable → billing "Invoiced" (outstanding),
-    // never Unbilled.
+    // same rule as a logged entry: Billable → billing "Invoiced"
+    // (outstanding), never Unbilled.
     fin.entries.push({ id: `te-${Date.now()}`, date: sg.date, item: sg.item, category: sg.category, hours, status: "Billable", owner: S.currentUserId, billing: "Invoiced", source: sg.sourceType });
     sg.status = "approved";
     save();
@@ -310,6 +586,7 @@ function renderFinView3(m) {
       <div class="fin-break-row"><span class="fin-break-name">${esc(L("billedLabel"))}</span><span>${fmtHours(billH)} · ${fmtCAD(view.billed)}</span><span class="fin-break-bar"><span style="width:${Math.round((billH / splitMax) * 100)}%"></span></span></div>
       <div class="fin-break-row"><span class="fin-break-name">${esc(L("notYetBilled"))}</span><span>${fmtHours(unbH)} · ${fmtCAD(view.unbilled)}</span><span class="fin-break-bar"><span style="width:${Math.round((unbH / splitMax) * 100)}%"></span></span></div>
       <div class="fin-break-row"><span class="fin-break-name">${esc(L("statusNonBillable"))}</span><span>${fmtHours(nonH)} · ${fmtCAD(0)}</span><span class="fin-break-bar"><span style="width:${Math.round((nonH / splitMax) * 100)}%"></span></span></div>
+      ${breakAxisHTML(splitMax, fmtHours)}
       <p class="hint">${esc(L("utilization"))}: ${view.hours + view.nonBillHours > 0 ? Math.round((view.billedHours / (view.hours + view.nonBillHours)) * 100) : 0}%</p>
     </div>
     <div class="card"><h2>${esc(L("profitability"))}</h2>
@@ -322,7 +599,7 @@ function renderFinView3(m) {
       <p class="hint">${esc(L("profitIfInvoiced"))}: <strong>${fmtCAD(full.billed - full.internalCost)}</strong>. ${esc(L("profitNote"))}</p>
     </div>
     <div class="card"><h2>${esc(L("topActivities"))}</h2>
-      ${top.map((e, i) => `<div class="fin-break-row"><span class="fin-break-name">${i + 1}. ${esc(e.item)}</span><span>${fmtHours(e.hours)} · ${fmtCAD(entryDollars(e))}</span><span class="fin-break-bar"><span style="width:${Math.round((entryDollars(e) / Math.max(1, entryDollars(top[0]))) * 100)}%"></span></span></div>`).join("") || `<p class="hint">—</p>`}
+      ${top.length ? top.map((e, i) => `<div class="fin-break-row"><span class="fin-break-name">${i + 1}. ${esc(e.item)}</span><span>${fmtHours(e.hours)} · ${fmtCAD(entryDollars(e))}</span><span class="fin-break-bar"><span style="width:${Math.round((entryDollars(e) / Math.max(1, entryDollars(top[0]))) * 100)}%"></span></span></div>`).join("") + breakAxisHTML(entryDollars(top[0]), fmtCAD) : `<p class="hint">—</p>`}
     </div>`;
   wireFinTabs(m);
   wireSliceChips(m);
@@ -440,4 +717,4 @@ function renderFinancials(m) {
 
 
 // Exports used by app.js.
-export { renderFinancials, finSummaryLine, renderMatterDetail, renderFirmBI };
+export { renderFinancials, finSummaryLine, renderMatterDetail, renderFirmBI, openTimeWizard };

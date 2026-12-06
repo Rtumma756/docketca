@@ -33,13 +33,22 @@ export function sampleOrderText(hearingISO) {
 
 export function buildSeed() {
   const today = new Date();
+  // Matter rates: hourlyRate is the matter's standard/reference rate —
+  // the Research rate ($300/h), the rate of each Hourly matter's largest
+  // activity block (Chen Research 12.5 h, Patel Research 6 h). Amounts
+  // are NOT computed from it: the seed prices work by activity
+  // (Research $300, Court prep $400, Client comm $250, Drafting $400,
+  // Admin $200 — see finance.js RATES), so the time wizard computes the
+  // amount from the activity rate and shows it live. Adeyemi is Fixed
+  // fee, so it has no hourly rate and its time is non-billable by
+  // arrangement.
   const matters = [
     {
       id: "m-chen", number: "M-2026-0147", client: "Mei Chen", name: "Chen v. Northview Holdings",
       court: "Ontario Superior Court of Justice", jur: "ON", proceeding: "Civil action",
       lead: "u-tremblay", owner: "u-patel", triggerEvent: "Service of statement of claim",
       triggerDate: d(-18), triggerTime: "15:30", status: "Open",
-      practiceArea: "Litigation", feeArrangement: "Hourly",
+      practiceArea: "Litigation", feeArrangement: "Hourly", hourlyRate: 300,
       billing: "Clio (simulated)", clientShare: true,
     },
     {
@@ -47,7 +56,7 @@ export function buildSeed() {
       court: "BC Supreme Court", jur: "BC", proceeding: "Civil action",
       lead: "u-roy", owner: "u-patel", triggerEvent: "Service of notice of civil claim",
       triggerDate: d(-15), triggerTime: "11:00", status: "Open",
-      practiceArea: "Maritime", feeArrangement: "Hourly",
+      practiceArea: "Maritime", feeArrangement: "Hourly", hourlyRate: 300,
       billing: "QuickBooks Online (simulated)", clientShare: true,
     },
     {
@@ -55,7 +64,7 @@ export function buildSeed() {
       court: "Federal Court of Canada", jur: "FC", proceeding: "Judicial review",
       lead: "u-tremblay", owner: "u-roy", triggerEvent: "Service of application record",
       triggerDate: d(-18), triggerTime: "09:15", status: "Open",
-      practiceArea: "Administrative", feeArrangement: "Fixed fee",
+      practiceArea: "Administrative", feeArrangement: "Fixed fee", hourlyRate: null,
       billing: "Clio (simulated)", clientShare: false,
     },
   ];
@@ -259,7 +268,7 @@ export function buildSeed() {
   };
 
   return {
-    version: 2, seededAt: iso(today), lang: "en", reminderLang: "en", reportLang: "en",
+    version: 3, seededAt: iso(today), lang: "en", reminderLang: "en", reportLang: "en",
     currentUserId: CURRENT_USER_ID, setupDone: false,
     users: USERS, matters, deadlines, ruleChanges, orders: [order], finance,
     activity: [

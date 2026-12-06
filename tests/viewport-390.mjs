@@ -88,13 +88,32 @@ for (const v of ["1", "2", "3", "4", "5"]) {
   await overflow(`fin view ${v}`);
   if (v === "1") {
     check("390px fin view 1: y-axis present", (await page.locator(".fin-yaxis").count()) >= 1);
-    check("390px fin view 1: budget-bar axis present", (await page.locator(".fin-axis").count()) >= 1);
+    check("390px fin view 1: budget-bar + breakdown axes present", (await page.locator(".fin-axis").count()) >= 2);
+  }
+  if (v === "3") {
+    check("390px fin view 3: split + top-activities axes present", (await page.locator(".fin-axis").count()) >= 2);
+    check("390px fin view 3: amount scale axis present", (await page.locator(".hbar-axis").count()) >= 1);
   }
   if (v === "5") {
     check("390px fin view 5: scale axes present", (await page.locator(".hbar-axis").count()) >= 1);
   }
 }
 await clipped("fin views", ".fin-stat strong, .fin-ledger-item, .hbar-label");
+// Time wizard opens at 390px with no horizontal overflow (step 3, the widest step).
+await page.locator("[data-finview='1']").click();
+await page.waitForTimeout(300);
+await page.click("#fin-log-btn");
+await page.waitForTimeout(300);
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+await page.locator("#tw-cats .chip[data-tw-cat='Research']").click();
+await page.waitForTimeout(200);
+await page.fill("#tw-item", "390px wizard check");
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+await overflow("time wizard step 3");
+await page.click("#tw-cancel");
+await page.waitForTimeout(200);
 
 // Calendar (month + week + agenda).
 await page.click("#bottom-nav [data-view='calendar']");

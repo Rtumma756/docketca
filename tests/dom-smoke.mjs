@@ -31,6 +31,8 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 const errors = [];
 page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
 page.on("pageerror", (e) => errors.push(String(e)));
+// Confirm dialogs (deleting a time entry) are accepted by the test.
+page.on("dialog", (d) => d.accept());
 
 await page.goto(base + "/", { waitUntil: "networkidle" });
 await page.waitForTimeout(600);
@@ -61,6 +63,19 @@ await page.locator("#view-today .dl-row").first().click();
 await page.waitForTimeout(200);
 check("row click keeps Why panel populated", (await page.locator("#why-body").innerText()).length > 100);
 
+// Residual round (Dec 5, 6:40pm UAT): at 800px desktop the Today rows
+// used to clip names/metas mid-word (ellipsis). They must wrap now.
+await page.setViewportSize({ width: 800, height: 900 });
+await page.waitForTimeout(200);
+const clip800 = await page.evaluate(() => {
+  const bad = [];
+  document.querySelectorAll("#view-today .dl-name, #view-today .dl-meta").forEach((el) => { if (el.scrollWidth > el.clientWidth + 1) bad.push(el.textContent.slice(0, 50)); });
+  return bad;
+});
+check("800px desktop: Today row names/metas wrap (no mid-word clip)", clip800.length === 0, clip800.join(" | "));
+await page.setViewportSize({ width: 1280, height: 900 });
+await page.waitForTimeout(200);
+
 // Done + undo bar.
 const before = await page.locator("#view-today .dl-row").count();
 await page.locator("#view-today .dl-row .dl-done-btn").first().click();
@@ -87,7 +102,7 @@ check("confirming review returns to Today", await page.locator("#view-today.acti
 // Add flow (W3): build a chart for an existing matter — re-confirming must
 // NOT duplicate the lines that already exist (Dec 5 UAT: cascade showed
 // both generations). Count Chen's deadlines before/after.
-const chenBefore = await page.evaluate(() => JSON.parse(localStorage.getItem("docketca-v2")).deadlines.filter((d) => d.matterId === "m-chen").length);
+const chenBefore = await page.evaluate(() => JSON.parse(localStorage.getItem("docketca-v3")).deadlines.filter((d) => d.matterId === "m-chen").length);
 await page.evaluate(() => document.querySelector('[data-step="1"]').click());
 await page.waitForTimeout(300);
 await page.fill("#f-date", "2026-01-05");
@@ -97,7 +112,7 @@ check("chart view shows lines", (await page.locator(".chart-line").count()) === 
 await page.click("#confirm-chart");
 await page.waitForTimeout(400);
 check("chart confirm returns to Today", await page.locator("#view-today.active").count() === 1);
-const chenAfter = await page.evaluate(() => JSON.parse(localStorage.getItem("docketca-v2")).deadlines.filter((d) => d.matterId === "m-chen").length);
+const chenAfter = await page.evaluate(() => JSON.parse(localStorage.getItem("docketca-v3")).deadlines.filter((d) => d.matterId === "m-chen").length);
 check("re-confirming an existing chart creates no duplicate deadlines", chenAfter === chenBefore, `${chenBefore} -> ${chenAfter}`);
 
 // Add matter (Dec 5 UAT): "Add matter" opens a REAL matter form, not the
@@ -114,7 +129,7 @@ await page.fill("#mf-number", "M-2026-0999");
 await page.click("#matter-save");
 await page.waitForTimeout(400);
 check("matter form creates the matter (list grows)", (await page.locator(".matter-card").count()) === mattersBefore + 1, `${mattersBefore} -> ${await page.locator(".matter-card").count()}`);
-const newMatterDeadlines = await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("docketca-v2")); const m = s.matters.find((x) => x.number === "M-2026-0999"); return m ? s.deadlines.filter((d) => d.matterId === m.id).length : -1; });
+const newMatterDeadlines = await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("docketca-v3")); const m = s.matters.find((x) => x.number === "M-2026-0999"); return m ? s.deadlines.filter((d) => d.matterId === m.id).length : -1; });
 check("new matter arrives with a rule chart (4 deadlines)", newMatterDeadlines === 4, `got ${newMatterDeadlines}`);
 
 // FR toggle flips the UI — including the strings that used to stay English.
@@ -123,11 +138,12 @@ await page.waitForTimeout(300);
 const frNav = await page.locator("#nav-today").innerText();
 check("FR toggle changes nav to Aujourd'hui", frNav.includes("Aujourd"), `got ${frNav}`);
 check("FR step samples translate", (await page.locator("#step2-sample").innerText()).includes("Chaque date montre"));
-check("FR step-3 art chip translates", (await page.locator(".step-card[data-step='3'] .art-chip").innerText()).includes("Pour dans"));
+check("FR step-3 art chip translates", (await page.locator(".step-card[data-step='3'] .art-chip").innerText()).includes("Dans 3 jours"));
 check("FR matter-back translates", (await page.locator("#matter-back").innerText()).includes("Dossiers"));
 await page.click("#nav-calendar");
 await page.waitForTimeout(300);
 check("FR calendar chips translate", (await page.locator("#view-calendar .chips .chip").first().innerText()) === "Mois");
+check("FR calendar weekday headers translate (dim. lun. mar. mer. jeu. ven. sam.)", (await page.locator("#view-calendar .cal-dow").allInnerTexts()).join(" ") === "dim. lun. mar. mer. jeu. ven. sam.");
 check("FR calendar sync badge translates", (await page.locator("#sync-badge-cal").innerText()).includes("Connecté"));
 await page.click("#lang-toggle");
 await page.waitForTimeout(200);
@@ -168,25 +184,67 @@ check("fin budget bar: $11,500 used, 77%", finText.includes("$11,500") && finTex
 check("fin trust $4,800 kept separate", finText.includes("$4,800") && finText.includes("tracked independently"));
 check("fin totals line reconciles", finText.includes("$11,500 + $2,350 = $13,850"));
 check("fin chart has 5 labelled bars", (await page.locator(".fin-bar-col").count()) === 5);
+check("fin view 1: every bar chart has an axis (budget bar + work breakdown + y-axis)", (await page.locator("#fin-module .fin-axis").count()) >= 2 && (await page.locator("#fin-module .fin-yaxis").count()) >= 1);
 const barLabels = await page.locator(".fin-bar-label").allInnerTexts();
 check("every bar has a legible label", barLabels.length === 5 && barLabels.every((t) => t.trim().length > 0), barLabels.join("|"));
 check("five named fin views (no TBD placeholders)", (await page.locator("[data-finview]").count()) === 5 && (await page.locator("[data-finview]").nth(1).innerText()) === "Time ledger" && (await page.locator("[data-finview]").nth(4).innerText()) === "Firm-wide BI");
 check("budget alert shows the actual 77% consumed (not a fixed 75%)", finText.includes("Budget 77%"));
 check("forecast card shows runway", finText.includes("Retainer depletion forecast") && finText.includes("weeks of budget left"));
+// Residual round: the fin totals footnote and the matter timeline must
+// render in full at desktop width (wrap, never clip mid-word).
+const footClip = await page.evaluate(() => {
+  const el = [...document.querySelectorAll("#fin-module p.hint")].find((p) => p.textContent.includes("Billed + Unbilled"));
+  if (!el) return "footnote missing";
+  return el.scrollWidth > el.clientWidth + 1 ? el.textContent.slice(0, 60) : "";
+});
+check("desktop: fin totals footnote renders in full (wraps, no clip)", footClip === "", footClip);
+const tlClip = await page.evaluate(() => {
+  const card = [...document.querySelectorAll("#matter-docket .card")].find((c) => c.querySelector("h2")?.textContent === "Timeline");
+  if (!card) return "no timeline card";
+  return [...card.querySelectorAll("div")].filter((d) => d.children.length === 0 && d.scrollWidth > d.clientWidth + 1).map((d) => d.textContent.slice(0, 50)).join(" | ");
+});
+check("desktop: timeline entries wrap (no clipping)", tlClip === "", tlClip);
+// Same wrap check for the matter docket's chart rows at 800px desktop
+// (the Limitation row used to clip there: 339px of text in a 280px column).
+await page.setViewportSize({ width: 800, height: 900 });
+await page.waitForTimeout(200);
+const clip800docket = await page.evaluate(() => {
+  const bad = [];
+  document.querySelectorAll("#matter-docket .dl-name").forEach((el) => { if (el.scrollWidth > el.clientWidth + 1) bad.push(el.textContent.slice(0, 50)); });
+  return bad;
+});
+check("800px desktop: matter chart row names wrap (no mid-word clip)", clip800docket.length === 0, clip800docket.join(" | "));
+await page.setViewportSize({ width: 1280, height: 900 });
+await page.waitForTimeout(200);
 // Slice-and-dice: Week filter changes the totals.
 await page.locator("#fin-period-chips .chip[data-period='Week']").click();
 await page.waitForTimeout(300);
 const weekText = await page.locator("#fin-module").innerText();
 check("Week filter changes the ledger", (await page.locator(".fin-ledger-row").count()) < 17);
-// Log time keeps the ledger reconciled (back to Year view = full ledger).
+// Log time via the wizard (matter → activity → time → review).
 await page.locator("#fin-period-chips .chip[data-period='Year']").click();
 await page.waitForTimeout(300);
 await page.click("#fin-log-btn");
-await page.waitForTimeout(200);
-await page.fill("#fin-log-item", "Smoke test research");
-await page.fill("#fin-log-hours", "2");
-await page.click("#fin-log-save");
 await page.waitForTimeout(300);
+check("time wizard opens on step 1 (Matter, Chen pre-selected)", (await page.locator("#time-sheet:not(.hidden)").count()) === 1 && (await page.locator("#tw-matter").inputValue()) === "m-chen");
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+await page.locator("#tw-cats .chip[data-tw-cat='Research']").click();
+await page.waitForTimeout(200);
+await page.fill("#tw-item", "Smoke test research");
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+check("wizard step 3 shows the live amount ($300 for the default 1 h × $300/h)", (await page.locator("#tw-live").innerText()).includes("$300"));
+await page.fill("#tw-start", "09:00");
+await page.fill("#tw-end", "11:00");
+await page.waitForTimeout(200);
+check("wizard live amount updates to $600 (2 h × $300/h Research)", (await page.locator("#tw-live").innerText()).includes("$600"));
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+check("wizard review shows the entry (Chen, Research, 2 h, $600, Invoiced)", (await page.locator("#tw-body").innerText()).includes("$600") && (await page.locator("#tw-body").innerText()).includes("Invoiced"));
+await page.click("#tw-confirm");
+await page.waitForTimeout(400);
+check("wizard closes after confirm", (await page.locator("#time-sheet.hidden").count()) === 1);
 // View 2: Time ledger — entry appears, totals reconcile (Billable+uninvoiced = unbilled).
 await page.locator("[data-finview='2']").click();
 await page.waitForTimeout(300);
@@ -212,6 +270,7 @@ check("profitability shows collected $4,500", v3.includes("$4,500"));
 check("profitability shows negative collected-basis profit", v3.includes("$-1,136"));
 check("top activities listed", v3.includes("Top activities by value"));
 check("billable split shown", v3.includes("Billable vs non-billable"));
+check("fin view 3: every bar chart has an axis (y-axis + amount scale + split + top activities)", (await page.locator("#fin-module .fin-yaxis").count()) >= 1 && (await page.locator("#fin-module .hbar-axis").count()) >= 1 && (await page.locator("#fin-module .fin-axis").count()) >= 2);
 // View 4: Retainer tracking — transactions reconcile, replenishment draft path.
 await page.locator("[data-finview='4']").click();
 await page.waitForTimeout(300);
@@ -227,6 +286,7 @@ const v5 = await page.locator("#fin-module").innerText();
 check("BI collected $9,100 / outstanding $12,250 / unbilled $3,450 (after test log + approval — both billed, so outstanding)", v5.includes("$9,100") && v5.includes("$12,250") && v5.includes("$3,450"));
 check("BI utilization 86%", v5.includes("86%"));
 check("BI by-client chart has values", v5.includes("Mei Chen") && v5.includes("$14,500"));
+check("fin view 5: BI bar charts carry scale axes", (await page.locator("#fin-module .hbar-axis").count()) >= 1);
 await page.locator("#bi-lawyer-chips .chip[data-bi-val='u-tremblay']").click();
 await page.waitForTimeout(300);
 const v5sliced = await page.locator("#fin-module").innerText();
@@ -251,7 +311,7 @@ await page.waitForTimeout(300);
 check("Settings shows the clerk as current profile", (await page.locator("#settings-body").innerText()).includes("P. Nair") && (await page.locator("#settings-body").innerText()).includes("Law Clerk"));
 // Clerk-allowed flow: add a manual deadline, then mark it Done.
 const clerkDate = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
-const smokeMatterId = await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("docketca-v2")); return s.matters.find((x) => x.number === "M-2026-0999").id; });
+const smokeMatterId = await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("docketca-v3")); return s.matters.find((x) => x.number === "M-2026-0999").id; });
 await page.evaluate(() => document.querySelector('[data-step="1"]').click());
 await page.waitForTimeout(300);
 await page.click("#add-manual-btn");
@@ -279,7 +339,7 @@ await page.click("#rp-approve");
 await page.waitForTimeout(300);
 check("clerk approve-replenishment shows the plain-words block", (await page.locator("#toast").textContent()).includes("Needs a lawyer"));
 check("clerk approve-replenishment changes nothing (still a draft)", await page.locator("#rp-approve").count() === 1);
-const auditBlocked = await page.evaluate(() => JSON.parse(localStorage.getItem("docketca-v2")).activity.some((a) => a.what.includes("Blocked (Law Clerk)") && a.what.includes("replenishment")));
+const auditBlocked = await page.evaluate(() => JSON.parse(localStorage.getItem("docketca-v3")).activity.some((a) => a.what.includes("Blocked (Law Clerk)") && a.what.includes("replenishment")));
 check("blocked attempt is logged in the audit trail", auditBlocked === true);
 // Switch back to the Lawyer (Tremblay) — the same action now succeeds.
 await page.selectOption("#profile-switcher", "u-tremblay");
@@ -307,6 +367,123 @@ await page.locator(".sg-approve").first().click();
 await page.waitForTimeout(300);
 check("lawyer approve-suggestion succeeds (lands in ledger)", (await page.locator("#fin-module").innerText()).includes("Call with opposing counsel"));
 // Leave the app on the Lawyer profile.
+await page.selectOption("#profile-switcher", "u-tremblay");
+await page.waitForTimeout(200);
+
+// ---- Matter-wise time docketing: matter filter, fixed fee, overlap, validation, edit/delete, clerk block ----
+// Matter filter in the Time Ledger (Chen's ledger is open: view 2).
+await page.locator("[data-finview='2']").click();
+await page.waitForTimeout(300);
+await page.locator("#fin-matter-chips .chip[data-ledger-matter='All']").click();
+await page.waitForTimeout(300);
+check("ledger All-matters shows a Patel entry", (await page.locator("#fin-module").innerText()).includes("Research BC limitation periods"));
+check("ledger All-matters totals line + per-matter breakdown", (await page.locator("#fin-module").innerText()).includes("All matters:") && (await page.locator("#fin-module").innerText()).includes("Chen v. Northview Holdings:") && (await page.locator("#fin-module").innerText()).includes("Patel v. Westcoast Marine Ltd.:"));
+await page.locator("#fin-matter-chips .chip[data-ledger-matter='m-patel']").click();
+await page.waitForTimeout(300);
+check("ledger Patel filter shows Patel entries only", (await page.locator("#fin-module").innerText()).includes("Research BC limitation periods") && !(await page.locator("#fin-module").innerText()).includes("Research limitation periods — ON"));
+await page.locator("#fin-matter-chips .chip[data-ledger-matter='m-chen']").click();
+await page.waitForTimeout(300);
+check("ledger Chen filter restores Chen's entries", (await page.locator("#fin-module").innerText()).includes("Research limitation periods — ON"));
+
+// Fixed fee: Adeyemi logs time as non-billable by arrangement, $0.
+await page.click("#nav-matters");
+await page.waitForTimeout(400);
+await page.locator(".matter-card:has-text('Adeyemi')").first().click();
+await page.waitForTimeout(400);
+await page.locator("[data-finview='2']").click();
+await page.waitForTimeout(300);
+await page.locator("#fin-matter-chips .chip[data-ledger-matter='m-adeyemi']").click();
+await page.waitForTimeout(300);
+await page.click("#fin-log-btn");
+await page.waitForTimeout(300);
+check("fixed-fee matter shows the arrangement note on step 1", (await page.locator("#tw-body").innerText()).includes("Fixed fee"));
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+await page.locator("#tw-cats .chip[data-tw-cat='Research']").click();
+await page.waitForTimeout(200);
+await page.fill("#tw-item", "Fixed fee test research");
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+check("fixed-fee step 3 has no status select (arrangement decides)", (await page.locator("#tw-status").count()) === 0 && (await page.locator("#tw-body").innerText()).includes("Fixed-fee arrangement"));
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+check("fixed-fee review shows Non-billable by arrangement, $0", (await page.locator("#tw-body").innerText()).includes("Non-billable by arrangement") && (await page.locator("#tw-body").innerText()).includes("$0"));
+await page.click("#tw-confirm");
+await page.waitForTimeout(400);
+check("fixed-fee entry lands in the ledger as Non-billable by arrangement", (await page.locator("#fin-module").innerText()).includes("Fixed fee test research") && (await page.locator("#fin-module").innerText()).includes("Non-billable by arrangement"));
+
+// Overlap warning + validation, as the owner who logged the 09:00–11:00 entry.
+await page.click("#nav-matters");
+await page.waitForTimeout(400);
+await page.locator(".matter-card").first().click();
+await page.waitForTimeout(400);
+await page.locator("[data-finview='2']").click();
+await page.waitForTimeout(300);
+await page.locator("#fin-matter-chips .chip[data-ledger-matter='m-chen']").click();
+await page.waitForTimeout(300);
+await page.selectOption("#profile-switcher", "u-patel");
+await page.waitForTimeout(300);
+await page.click("#fin-log-btn");
+await page.waitForTimeout(300);
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+await page.locator("#tw-cats .chip[data-tw-cat='Research']").click();
+await page.waitForTimeout(200);
+await page.fill("#tw-item", "Overlap probe");
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+await page.fill("#tw-start", "09:00");
+await page.fill("#tw-end", "11:00");
+await page.waitForTimeout(200);
+check("overlap warning shows for the same person, same day, same hours", (await page.locator("#tw-live").innerText()).includes("Overlaps an existing entry"));
+check("overlap warning does not block (Next still offered)", (await page.locator("#tw-next").count()) === 1);
+// Validation: end before start blocks with a plain-words message.
+await page.fill("#tw-end", "08:00");
+await page.waitForTimeout(200);
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+check("end before start is blocked with a plain-words message", (await page.locator("#toast").textContent()).includes("End time must be after the start time"));
+check("wizard stays on step 3 after a blocked Next", (await page.locator("#tw-date").count()) === 1);
+await page.click("#tw-cancel");
+await page.waitForTimeout(200);
+check("wizard cancels cleanly", (await page.locator("#time-sheet.hidden").count()) === 1);
+
+// Edit + delete: the owner edits their own entry, then deletes it.
+const smokeRow = page.locator(".fin-ledger-row:has-text('Smoke test research')");
+await smokeRow.locator("[data-tw-edit]").click();
+await page.waitForTimeout(300);
+check("edit opens the wizard in edit mode", (await page.locator("#time-sheet:not(.hidden)").count()) === 1 && (await page.locator("#tw-title").innerText()) === "Edit time entry");
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+check("edit wizard is pre-filled with the entry's activity", (await page.locator("#tw-item").inputValue()) === "Smoke test research");
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+await page.fill("#tw-end", "10:00");
+await page.waitForTimeout(200);
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+check("edit review shows the shortened duration (1 h)", (await page.locator("#tw-body").innerText()).includes("1 h"));
+await page.click("#tw-confirm");
+await page.waitForTimeout(400);
+check("edited entry shows 1 h in the ledger", (await page.locator(".fin-ledger-row:has-text('Smoke test research')").innerText()).includes("1 h"));
+await page.locator(".fin-ledger-row:has-text('Smoke test research')").locator("[data-tw-del]").click();
+await page.waitForTimeout(400);
+check("deleted entry leaves the ledger", (await page.locator(".fin-ledger-row:has-text('Smoke test research')").count()) === 0);
+
+// Clerk cannot edit or delete another person's entry (plain-words block + audit).
+await page.selectOption("#profile-switcher", "u-nair");
+await page.waitForTimeout(300);
+const te1Row = page.locator(".fin-ledger-row:has-text('Research limitation periods')");
+await te1Row.locator("[data-tw-edit]").click();
+await page.waitForTimeout(300);
+check("clerk edit of another's entry shows the plain-words block", (await page.locator("#toast").textContent()).includes("Needs a lawyer"));
+check("clerk edit of another's entry opens nothing", (await page.locator("#time-sheet.hidden").count()) === 1);
+await te1Row.locator("[data-tw-del]").click();
+await page.waitForTimeout(300);
+check("clerk delete of another's entry shows the plain-words block", (await page.locator("#toast").textContent()).includes("Needs a lawyer"));
+check("clerk delete of another's entry removes nothing", (await page.locator(".fin-ledger-row:has-text('Research limitation periods')").count()) >= 1);
+const auditTw = await page.evaluate(() => JSON.parse(localStorage.getItem("docketca-v3")).activity.some((a) => a.what.includes("Blocked (Law Clerk)") && a.what.includes("time entry")));
+check("blocked time-entry attempt is logged in the audit trail", auditTw === true);
 await page.selectOption("#profile-switcher", "u-tremblay");
 await page.waitForTimeout(200);
 

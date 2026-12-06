@@ -321,6 +321,7 @@
         <option value="Contingency">Contingency</option>
       </select>
     </label>
+    <label><span id="lbl-matter-rate">Standard hourly rate (CAD)</span><input type="number" id="mf-rate" min="0" step="25" value="300"></label>
     <label><span id="lbl-matter-budget">Fee budget (CAD)</span><input type="number" id="mf-budget" min="0" step="100" value="15000"></label>
     <label><span id="lbl-matter-lead">Matter lead</span><select id="mf-lead"></select></label>
     <label><span id="lbl-matter-trigger">Trigger event</span><select id="mf-trigger"></select></label>
@@ -330,6 +331,12 @@
       <button class="ghost-btn" id="matter-cancel">Cancel</button>
     </div>
   </div>
+</div>
+
+<!-- Log time / docket time wizard -->
+<div id="time-sheet" class="sheet hidden" role="dialog" aria-label="Log time">
+  <h2 id="tw-title">Log time</h2>
+  <div id="tw-body"></div>
 </div>
 
 <!-- Command bar -->

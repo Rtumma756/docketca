@@ -1,13 +1,13 @@
 // DocketCA — Phase 1 prototype. Browser-only, localStorage, no server, no keys.
 // Demo honesty: every date is illustrative; rule sets carry a DEMO badge.
 import { buildChart, buildLimitation, RULE_SETS, HOLIDAYS, iso, parseISO, addCalDays, fmtDate, fmtDateShort, plainDue, DEMO_NOTICE, computeDeadline, computeDaysBefore, previewDragMove, cascadeRows } from "./rules.js";
-import { renderFinancials, finSummaryLine, renderMatterDetail, renderFirmBI } from "./fin.js";
+import { renderFinancials, finSummaryLine, renderMatterDetail, renderFirmBI, openTimeWizard } from "./fin.js";
 import { t } from "./i18n.js";
 import { buildSeed, USERS, CURRENT_USER_ID } from "./seed.js";
 import { isPossibleDuplicate } from "./finance.js";
 import { canDo, roleLabelKey } from "./permissions.js";
 
-const KEY = "docketca-v2"; // v2: clean seed with the Law Clerk profile (v1 state was polluted by the Dec 5 UAT and is discarded)
+const KEY = "docketca-v3"; // v3: clean seed (v2 state was polluted by the Dec 5 UAT and is discarded)
 let S = load();
 let view = "today";
 let todayFilter = "everyone";
@@ -49,10 +49,16 @@ function roleLabel(role) { const k = roleLabelKey(role); return k ? L(k) : role;
 // action was blocked (callers return early).
 function blockIfLawyerOnly(action, what) {
   if (canDo(currentRole(), action)) return false;
+  denyWithLawyerBlock(what);
+  return true;
+}
+// Deny helper for owner-or-lawyer gates (editing/deleting a time entry):
+// the same plain-words block + audit entry as a lawyer-only block, used
+// when the caller already decided the action is not allowed.
+function denyWithLawyerBlock(what) {
   const msg = L("needsLawyer");
   log(`Blocked (${currentRole()}): ${what} — ${msg}`);
   toast(msg);
-  return true;
 }
 // Lock tag beside a lawyer-only button while the clerk profile is active.
 // The button stays clickable so the attempt shows the block message.
@@ -123,7 +129,7 @@ function applyLang() {
     "matter-form-title": "matterFormTitle", "lbl-matter-name": "matterName",
     "lbl-matter-client": "matterClient", "lbl-matter-number": "matterNumber",
     "lbl-matter-court": "matterCourt", "lbl-matter-area": "matterPracticeArea",
-    "lbl-matter-fee": "matterFeeArrangement", "lbl-matter-budget": "matterBudget",
+    "lbl-matter-fee": "matterFeeArrangement", "lbl-matter-rate": "matterRate", "lbl-matter-budget": "matterBudget",
     "lbl-matter-lead": "matterLead", "lbl-matter-trigger": "matterTrigger",
     "lbl-matter-trigger-date": "matterTriggerDate",
     "reminder-defaults": "reminderDefaults", "sync-sim-note": "syncSimulated",
@@ -564,7 +570,8 @@ function saveMatterForm() {
     lead: $("mf-lead").value, owner: S.currentUserId,
     triggerEvent: $("mf-trigger").value, triggerDate, triggerTime: "12:00", status: "Open",
     practiceArea: $("mf-area").value.trim() || "Litigation",
-    feeArrangement: $("mf-fee").value, billing: "Clio (simulated)", clientShare: true,
+    feeArrangement: $("mf-fee").value, hourlyRate: $("mf-fee").value === "Hourly" ? Math.max(0, parseFloat($("mf-rate").value) || 0) : null,
+    billing: "Clio (simulated)", clientShare: true,
   };
   S.matters.push(m);
   // Build the rule chart from the trigger, exactly as the seed does, so the
@@ -972,6 +979,7 @@ function renderMatterDocket(m) {
         <button class="primary-btn" id="m-trigger-save">${esc(L("cascadePreview"))}</button>
         <button class="ghost-btn" id="m-share">${esc(L("clientUpdate"))}</button>
         <button class="ghost-btn" id="m-add">${esc(L("addDeadline"))}</button>
+        <button class="ghost-btn" id="m-logtime">${esc(L("logTime"))}</button>
       </div>
     </div>
     <div class="card"><h2>${esc(L("chart"))}</h2>
@@ -1004,6 +1012,7 @@ function renderMatterDocket(m) {
     </div>`;
   $("m-trigger-save").onclick = () => openCascade(m.id, $("m-trigger-date").value);
   $("m-share").onclick = () => openClientUpdate(m.id);
+  $("m-logtime").onclick = () => openTimeWizard(m.id);
   $("m-add").onclick = () => { fillMatterSelects(); $("f-matter").value = m.id; showView("add"); };
   $("m-time").onclick = () => addBillingDraft(m.id, "time", "Confirming deadline chart — 0.5 h", "$175.00");
   $("m-disb").onclick = () => addBillingDraft(m.id, "disbursement", "Filing fee — statement of defence", "$182.00");
@@ -1072,7 +1081,7 @@ function renderCalendar() {
   }
   if (calView === "week") {
     const monday = new Date(calCursor); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-    let html = `<div class="cal-grid">${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => `<div class="cal-dow">${d}</div>`).join("")}`;
+    let html = `<div class="cal-grid">${L("calDow").map((d) => `<div class="cal-dow">${d}</div>`).join("")}`;
     for (let i = 0; i < 7; i++) {
       const day = addCalDays(monday, i);
       const dayISO = iso(day);
@@ -1083,7 +1092,7 @@ function renderCalendar() {
     wireCalDrag(host);
     return;
   }
-  let html = `<div class="cal-grid">${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => `<div class="cal-dow">${d}</div>`).join("")}`;
+  let html = `<div class="cal-grid">${L("calDow").map((d) => `<div class="cal-dow">${d}</div>`).join("")}`;
   for (let i = 0; i < startDow; i++) html += `<div class="cal-day" style="background:transparent;border-color:transparent"></div>`;
   for (let day = 1; day <= daysInMonth; day++) {
     const dayISO = iso(new Date(y, mo, day));
@@ -1490,4 +1499,4 @@ document.addEventListener("DOMContentLoaded", init);
 if (document.readyState !== "loading") init();
 
 // Shared with fin.js (circular import — runtime use only).
-export { $, esc, L, save, log, toast, user, matter, renderReports, renderMatterDocket, showView, S, currentMatterId, currentRole, blockIfLawyerOnly, lawyerOnlyTag };
+export { $, esc, L, save, log, toast, user, matter, renderReports, renderMatterDocket, showView, S, currentMatterId, currentRole, blockIfLawyerOnly, denyWithLawyerBlock, lawyerOnlyTag };
