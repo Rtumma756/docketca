@@ -18,16 +18,19 @@ const STATE_FILE = path.join(ROOT, "scripts", ".vercel-project.json");
 // every text file into one --arguments-json argument. Files over this
 // threshold are uploaded with upload_file first and referenced by sha
 // instead (app.js alone is ~68KB — inlining everything trips spawn E2BIG).
-// The upload itself is base64, so keep each upload under the same cap:
-// app.js is 94,940 bytes (Dec 5 polish round) — base64 ~126.6KB, just
-// under the 128KB single-argv cap. The next growth past ~96KB needs the
-// split, not a higher limit: the fin.js precedent (financials split out
-// when app.js hit 98KB). A split needs a shared state object first — the
-// review/cascade/rule-change cluster assigns pendingChart, pendingCascade
-// and rcReview, which are also assigned outside it, and ES-module live
-// bindings are read-only from importers.
+// The upload itself is base64, so keep each upload under the same cap.
+// app.js was split Dec 5, 2026 (was 94,940 bytes — base64 ~126.6KB, just
+// under the 128KB single-argv cap) into state.js, core.js, today.js,
+// review.js, views.js and a slim app.js orchestrator; the largest file is
+// now fin.js at 50,620 bytes. The 90KB cap is back: it is the tripwire —
+// a file approaching it gets split first, the way app.js was (the fin.js
+// precedent: financials split out when app.js hit 98KB). The split needed
+// a shared state object first — the review/cascade/rule-change cluster
+// assigns pendingChart, pendingCascade and rcReview, which are also
+// assigned outside it, and ES-module live bindings are read-only from
+// importers.
 const INLINE_LIMIT = 8 * 1024;
-const UPLOAD_LIMIT = 96 * 1024;
+const UPLOAD_LIMIT = 90 * 1024;
 
 const EXCLUDE_DIRS = new Set(["node_modules", ".git", "tests", "docs"]);
 const EXCLUDE_FILES = new Set(["scripts/deploy-vercel.mjs", "scripts/.vercel-project.json"]);

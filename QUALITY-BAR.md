@@ -5,6 +5,37 @@ unless the suite is green AND the live flow has had a user-perspective
 acceptance test (live browser tap-through + phone test). A green suite with an
 untested live flow is unfinished work.
 
+## Module map (app.js split, Dec 5, 2026)
+
+app.js hit 94,940 bytes — over the deploy script's 90KB single-upload cap
+(the 96KB raise in the previous round left ~1KB of headroom). It was split
+with no behaviour change: no new features, no copy/UI/seed changes. The
+review/cascade/rule-change cluster assigns `pendingChart`/`pendingCascade`/
+`rcReview`, which are also assigned outside it, and ES-module live bindings
+are read-only from importers — so the split needed a shared state object
+first.
+
+- `state.js` (2,311 bytes) — shared mutable `state` object (`state.S` is
+  the store, `state.pendingChart`/`pendingCascade`/`rcReview` are the
+  cross-module assignments), `load()`/`save()`, storage key `docketca-v3`.
+- `core.js` (12,403) — DOM/i18n/permission helpers, `applyLang`,
+  `confirmInApp` (the in-app confirmation sheet).
+- `today.js` (21,357) — Today view, Why panel, deadline actions, matter form.
+- `review.js` (25,016) — chart review, cascade, order review, rule-change
+  centre, import.
+- `views.js` (25,001) — matters, calendar, reports, settings, history,
+  client updates.
+- `app.js` (15,191) — slim orchestrator: routing, render dispatch, init,
+  command bar, setup, reset, discard review.
+- `fin.js` (50,620, unchanged by the split) is now the largest file and
+  imports shared state from `core`/`state`/`views`/`app`.
+
+The deploy script's upload cap went back to 90KB after the split — it is
+the tripwire: a file approaching it gets split first. Proof the split
+changed nothing: regression 345/345, DOM smoke 194/194, 390px sweep 32/32,
+live probe green against the deployed site (suite counts include the
+Dec 5 tiny-nits checks that landed in the same tree).
+
 ## Standing rules (user-set)
 
 1. **Always free (Dec 4, 2026):** free tiers only, no paid keys, no spending,

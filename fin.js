@@ -1,9 +1,13 @@
 // DocketCA — Matter financial intelligence module (five connected views).
 // Split out of app.js: the deploy upload cap is 90KB per file and app.js
-// passed it. This module imports shared helpers/state from app.js (circular
-// import, resolved at runtime — neither module reads the other's bindings
+// passed it. Shared helpers live in core.js, shared state in state.js,
+// matter/report renderers in views.js, routing in app.js (circular
+// imports, resolved at runtime — no module reads another's bindings
 // during evaluation).
-import { $, esc, L, save, log, toast, confirmInApp, user, matter, renderReports, renderMatterDocket, showView, S, currentMatterId, blockIfLawyerOnly, denyWithLawyerBlock, currentRole, lawyerOnlyTag } from "./app.js";
+import { $, esc, L, log, toast, confirmInApp, user, matter, blockIfLawyerOnly, denyWithLawyerBlock, currentRole, lawyerOnlyTag } from "./core.js";
+import { state, save } from "./state.js";
+import { renderReports, renderMatterDocket } from "./views.js";
+import { showView } from "./app.js";
 import { iso, addCalDays } from "./rules.js";
 import { RATES, CATEGORIES, SHORT_LABELS, summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway, retainerSummary, summarizeBI, entryBilling, fmtCAD, fmtHours, round2h, entryDollars, entryRate, entryRateSource, isPossibleDuplicate, buildTimeEntry, findOverlap, ledgerEntries } from "./finance.js";
 import { canEditEntry } from "./permissions.js";
@@ -24,14 +28,14 @@ let finLedgerMatter = null;
 let biSlice = { lawyer: "All", practiceArea: "All", category: "All", periodDays: 365, status: "All", billing: "All", matterId: null };
 
 function finSummaryLine(m) {
-  const fin = S.finance[m.id];
+  const fin = state.S.finance[m.id];
   if (!fin) return "";
   const full = summarizeFinance(fin.entries, fin.budget, fin.trust);
   return `${esc(L("finBudgetRemainingShort"))} ${fmtCAD(full.remaining)} (${full.pct}% ${esc(L("finUsed"))}) · ${esc(L("finTrustShort"))} ${fmtCAD(full.trust)}`;
 }
 
 function renderMatterDetail() {
-  const m = matter(currentMatterId);
+  const m = matter(state.currentMatterId);
   if (!m) { showView("matters"); return; }
   $("matter-detail-title").textContent = m.name;
   $("matter-detail").innerHTML = `<div id="fin-module"></div><div id="matter-docket"></div>`;
@@ -40,16 +44,16 @@ function renderMatterDetail() {
 }
 
 // Re-render the whole matter detail (financials + docket/Timeline)
-// after a ledger change: the Timeline reads S.activity, and log() lines
+// after a ledger change: the Timeline reads state.S.activity, and log() lines
 // only show there when renderMatterDocket re-runs — renderFinancials
 // alone leaves the Timeline stale until a reload.
 function rerenderMatterAfterChange(m) {
-  if (currentMatterId) renderMatterDetail();
+  if (state.currentMatterId) renderMatterDetail();
   else renderFinancials(m);
 }
 
 // ---- shared financials helpers ----
-function finOf(m) { return S.finance[m.id] || { budget: 0, trust: 0, entries: [], retainer: { transactions: [], replenishment: null }, suggested: [] }; }
+function finOf(m) { return state.S.finance[m.id] || { budget: 0, trust: 0, entries: [], retainer: { transactions: [], replenishment: null }, suggested: [] }; }
 
 function finEntriesFor(m) {
   const fin = finOf(m);
@@ -90,7 +94,7 @@ function sliceChipsHTML() {
         ${["All", ...CATEGORIES].map((c) => `<button class="chip ${finFilter.category === c ? "active" : ""}" data-cat="${esc(c)}">${c === "All" ? esc(L("finAll")) : esc(c)}</button>`).join("")}
       </div>
       <div class="chip-scroll" id="fin-owner-chips">
-        ${["All", ...S.users.map((u) => u.id)].map((id) => `<button class="chip ${finFilter.owner === id ? "active" : ""}" data-owner="${esc(id)}">${id === "All" ? esc(L("finAll")) : esc(user(id).name)}</button>`).join("")}
+        ${["All", ...state.S.users.map((u) => u.id)].map((id) => `<button class="chip ${finFilter.owner === id ? "active" : ""}" data-owner="${esc(id)}">${id === "All" ? esc(L("finAll")) : esc(user(id).name)}</button>`).join("")}
       </div>
       <div class="chip-scroll" id="fin-status-chips">
         ${["All", "Billable", "Unbilled", "Non-billable"].map((st) => `<button class="chip ${finFilter.status === st ? "active" : ""}" data-status="${esc(st)}">${st === "All" ? esc(L("finAll")) : esc(L({ Billable: "statusBillable", Unbilled: "statusUnbilled", "Non-billable": "statusNonBillable" }[st]))}</button>`).join("")}
@@ -153,7 +157,7 @@ function twDraftEntry() {
     startMin: tw.mode === "range" ? twToMin(tw.start) : null,
     endMin: tw.mode === "range" ? twToMin(tw.end) : null,
     durationMin: tw.mode === "duration" ? twDraftMinutes() : null,
-    owner: S.currentUserId, status: tw.status, today: iso(new Date()),
+    owner: state.S.currentUserId, status: tw.status, today: iso(new Date()),
     rateSource: tw.rateSource, customRate: tw.customRate === "" ? null : parseFloat(tw.customRate),
   });
 }
@@ -165,7 +169,7 @@ function twOverlap() {
   if (s == null || e == null || !(e > s)) return null;
   const fin = finOf(twMatter());
   const others = fin.entries.filter((x) => !tw.editingId || x.id !== tw.editingId);
-  return findOverlap(others, { owner: S.currentUserId, date: tw.date, startMin: s, endMin: e });
+  return findOverlap(others, { owner: state.S.currentUserId, date: tw.date, startMin: s, endMin: e });
 }
 function twRefreshLive() {
   const live = $("tw-live");
@@ -230,7 +234,7 @@ function renderTimeStep() {
   if (tw.step === 1) {
     body = `
       <label>${esc(L("twStepMatter"))}<select id="tw-matter" ${tw.editingId ? "disabled" : ""}>
-        ${S.matters.map((x) => `<option value="${esc(x.id)}" ${x.id === tw.matterId ? "selected" : ""}>${esc(x.name)} — ${esc(x.number)}</option>`).join("")}
+        ${state.S.matters.map((x) => `<option value="${esc(x.id)}" ${x.id === tw.matterId ? "selected" : ""}>${esc(x.name)} — ${esc(x.number)}</option>`).join("")}
       </select></label>
       ${m ? `<p class="hint">${esc(L("feeArrangement"))}: ${twFeeLine(m)}</p>` : ""}
       ${twArrangementNote(m)}`;
@@ -353,7 +357,7 @@ function twConfirm() {
   rerenderMatterAfterChange(m);
 }
 function openTimeWizard(matterId, editingEntry, returnTo) {
-  const m = matter(matterId) || matter(currentMatterId) || S.matters[0];
+  const m = matter(matterId) || matter(state.currentMatterId) || state.S.matters[0];
   if (editingEntry) {
     tw = {
       step: 1, editingId: editingEntry.id, matterId: editingEntry.matterId || m.id,
@@ -384,8 +388,8 @@ function openTimeWizard(matterId, editingEntry, returnTo) {
   renderTimeStep();
 }
 function findFinEntry(id) {
-  for (const m of S.matters) {
-    const entry = (S.finance[m.id] || { entries: [] }).entries.find((e) => e.id === id);
+  for (const m of state.S.matters) {
+    const entry = (state.S.finance[m.id] || { entries: [] }).entries.find((e) => e.id === id);
     if (entry) return { matterId: m.id, entry };
   }
   return null;
@@ -497,13 +501,13 @@ function ledgerRowsHTML(entries, showMatter) {
     const st = e.status === "Billable" ? "statusBillable" : e.status === "Unbilled" ? "statusUnbilled" : "statusNonBillable";
     const short = e.status === "Non-billable" ? L("nonBillableShort") : L(st);
     const b = entryBilling(e);
-    return `<div class="fin-ledger-row ledger-wide"><span class="fin-ledger-date">${esc(e.date)}${e.startMin != null && e.endMin != null ? `<br><span class="hint">${esc(twFromMin(e.startMin))}–${esc(twFromMin(e.endMin))}</span>` : ""}</span><span class="fin-ledger-item"><strong>${esc(user(e.owner || S.currentUserId).name)}</strong> — ${esc(e.item)} <span class="hint">· ${esc(e.category)}${showMatter ? ` · ${esc(e.matterName || "")}` : ""}${e.byArrangement ? ` · ${esc(L("twByArrangement"))}` : ""}${e.status !== "Non-billable" ? ` · ${fmtCAD(entryRate(e))}/h (${esc(L(twRateSourceKey(entryRateSource(e))))})` : ""}</span><br><button class="link-btn" data-tw-edit="${esc(e.id)}">${esc(L("twEdit"))}</button> <button class="link-btn" data-tw-del="${esc(e.id)}">${esc(L("twDelete"))}</button></span><span class="fin-ledger-hours">${fmtHours(e.hours)} · ${fmtCAD(entryDollars(e))}</span><span class="tag ${e.status === "Billable" ? "verified" : e.status === "Unbilled" ? "review" : "firm"}">${esc(short)}</span><span class="tag ${b === "Paid" ? "verified" : b === "Invoiced" ? "review" : "firm"}">${esc(b === "—" ? "—" : L(b.toLowerCase()))}</span></div>`;
+    return `<div class="fin-ledger-row ledger-wide"><span class="fin-ledger-date">${esc(e.date)}${e.startMin != null && e.endMin != null ? `<br><span class="hint">${esc(twFromMin(e.startMin))}–${esc(twFromMin(e.endMin))}</span>` : ""}</span><span class="fin-ledger-item"><strong>${esc(user(e.owner || state.S.currentUserId).name)}</strong> — ${esc(e.item)} <span class="hint">· ${esc(e.category)}${showMatter ? ` · ${esc(e.matterName || "")}` : ""}${e.byArrangement ? ` · ${esc(L("twByArrangement"))}` : ""}${e.status !== "Non-billable" ? ` · ${fmtCAD(entryRate(e))}/h (${esc(L(twRateSourceKey(entryRateSource(e))))})` : ""}</span><br><button class="link-btn" data-tw-edit="${esc(e.id)}">${esc(L("twEdit"))}</button> <button class="link-btn" data-tw-del="${esc(e.id)}">${esc(L("twDelete"))}</button></span><span class="fin-ledger-hours">${fmtHours(e.hours)} · ${fmtCAD(entryDollars(e))}</span><span class="tag ${e.status === "Billable" ? "verified" : e.status === "Unbilled" ? "review" : "firm"}">${esc(short)}</span><span class="tag ${b === "Paid" ? "verified" : b === "Invoiced" ? "review" : "firm"}">${esc(b === "—" ? "—" : L(b.toLowerCase()))}</span></div>`;
   }).join("") || `<p class="hint">${esc(L("noResults"))}</p>`;
 }
 function ledgerMatterChipsHTML(m, eff) {
   return `<div class="chip-scroll" id="fin-matter-chips">
     <button class="chip ${eff === "All" ? "active" : ""}" data-ledger-matter="All">${esc(L("twAllMatters"))}</button>
-    ${S.matters.map((x) => `<button class="chip ${eff === x.id ? "active" : ""}" data-ledger-matter="${esc(x.id)}">${esc(x.name)}</button>`).join("")}
+    ${state.S.matters.map((x) => `<button class="chip ${eff === x.id ? "active" : ""}" data-ledger-matter="${esc(x.id)}">${esc(x.name)}</button>`).join("")}
   </div>`;
 }
 function ledgerTotalsHTML(entries, eff, m) {
@@ -526,7 +530,7 @@ function renderFinView2(m) {
   const eff = finLedgerMatter === "All" ? "All" : (finLedgerMatter || m.id);
   const days = finFilter.period === "Week" ? 7 : finFilter.period === "Month" ? 30 : 365;
   const cutoff = iso(addCalDays(new Date(), -days));
-  const viewEntries = ledgerEntries(S.matters, S.finance, eff).filter((e) => e.date >= cutoff
+  const viewEntries = ledgerEntries(state.S.matters, state.S.finance, eff).filter((e) => e.date >= cutoff
     && (finFilter.category === "All" || e.category === finFilter.category)
     && (finFilter.owner === "All" || e.owner === finFilter.owner)
     && (finFilter.status === "All" || e.status === finFilter.status));
@@ -573,18 +577,18 @@ function renderFinView2(m) {
   host.querySelectorAll("[data-tw-edit]").forEach((b) => b.addEventListener("click", () => {
     const found = findFinEntry(b.dataset.twEdit);
     if (!found) return;
-    if (!canEditEntry(currentRole(), found.entry.owner, S.currentUserId)) { denyWithLawyerBlock(`edit time entry “${found.entry.item}”`); return; }
+    if (!canEditEntry(currentRole(), found.entry.owner, state.S.currentUserId)) { denyWithLawyerBlock(`edit time entry “${found.entry.item}”`); return; }
     openTimeWizard(found.matterId, { ...found.entry, matterId: found.matterId });
   }));
   host.querySelectorAll("[data-tw-del]").forEach((b) => b.addEventListener("click", async () => {
     const found = findFinEntry(b.dataset.twDel);
     if (!found) return;
-    if (!canEditEntry(currentRole(), found.entry.owner, S.currentUserId)) { denyWithLawyerBlock(`delete time entry “${found.entry.item}”`); return; }
+    if (!canEditEntry(currentRole(), found.entry.owner, state.S.currentUserId)) { denyWithLawyerBlock(`delete time entry “${found.entry.item}”`); return; }
     // In-app confirmation, not native confirm(): native dialogs are
     // auto-dismissed in the live-browser harness, so a Delete confirmed
     // that way never ran and the row just stayed.
     if (!(await confirmInApp(L("twDeleteConfirm"), L("twDelete")))) return;
-    const finDel = S.finance[found.matterId];
+    const finDel = state.S.finance[found.matterId];
     finDel.entries = finDel.entries.filter((e) => e.id !== found.entry.id);
     save();
     log(`Deleted time entry for ${matter(found.matterId).name}: ${found.entry.item} — ${fmtHours(found.entry.hours)}`, found.matterId);
@@ -602,7 +606,7 @@ function renderFinView2(m) {
     // An approved suggestion is billable time that is now invoiced — the
     // same rule as a logged entry: Billable → billing "Invoiced"
     // (outstanding), never Unbilled.
-    fin.entries.push({ id: `te-${Date.now()}`, date: sg.date, item: sg.item, category: sg.category, hours, status: "Billable", owner: S.currentUserId, billing: "Invoiced", source: sg.sourceType });
+    fin.entries.push({ id: `te-${Date.now()}`, date: sg.date, item: sg.item, category: sg.category, hours, status: "Billable", owner: state.S.currentUserId, billing: "Invoiced", source: sg.sourceType });
     sg.status = "approved";
     save();
     log(`Approved suggested time for ${m.name}: ${sg.item} — ${fmtHours(hours)}`, m.id);
@@ -626,7 +630,7 @@ function renderFinView2(m) {
 function renderFinView3(m) {
   const fin = finOf(m);
   const viewEntries = finEntriesFor(m);
-  const full = summarizeFinanceFull(fin.entries, fin.budget, fin.trust, S.users);
+  const full = summarizeFinanceFull(fin.entries, fin.budget, fin.trust, state.S.users);
   const view = summarizeFinance(viewEntries, fin.budget, fin.trust);
   const top = viewEntries.slice().sort((a, b) => entryDollars(b) - entryDollars(a)).slice(0, 5);
   const billH = view.billedHours, nonH = view.nonBillHours, unbH = view.unbilledHours;
@@ -697,7 +701,7 @@ function renderFinView4(m) {
   wireFinTabs(m);
   const createBtn = $("rp-create");
   if (createBtn) createBtn.onclick = () => {
-    fin.retainer.replenishment = { id: `rp-${Date.now()}`, amount: ret.received || 3000, createdAt: iso(new Date()), createdBy: S.currentUserId, status: "draft", note: "Retainer top-up request" };
+    fin.retainer.replenishment = { id: `rp-${Date.now()}`, amount: ret.received || 3000, createdAt: iso(new Date()), createdBy: state.S.currentUserId, status: "draft", note: "Retainer top-up request" };
     save();
     log(`Drafted replenishment request for ${m.name}: ${fmtCAD(fin.retainer.replenishment.amount)} (awaiting lawyer approval)`, m.id);
     renderFinancials(m);
@@ -717,14 +721,14 @@ function renderFinView4(m) {
 
 // ---- View 5 + Reports: firm-wide BI (one renderer, shared slice) ----
 function renderFirmBI(host, highlightMatterId) {
-  const bi = summarizeBI(S.matters, S.finance, biSlice, S.users);
+  const bi = summarizeBI(state.S.matters, state.S.finance, biSlice, state.S.users);
   const periodLabel = biSlice.periodDays >= 3650 ? "All time" : biSlice.periodDays >= 365 ? L("periodYear") : biSlice.periodDays >= 30 ? L("periodMonth") : L("periodWeek");
   const chip = (group, key, label, value) => `<button class="chip ${biSlice[key] === value ? "active" : ""}" data-bi-group="${group}" data-bi-val="${esc(String(value))}">${esc(label)}</button>`;
   host.innerHTML = `
     <div class="card"><h2>${esc(L("biTitle"))}</h2>
       <p class="hint">${esc(L("biWindow"))}: ${esc(periodLabel)} — ${esc(L("finSliceNote"))}</p>
-      <div class="chip-scroll" id="bi-lawyer-chips"><span class="hint">${esc(L("sliceLawyer"))}:</span> ${chip("lawyer", "lawyer", L("biAll"), "All")}${S.users.map((u) => chip("lawyer", "lawyer", u.name, u.id)).join("")}</div>
-      <div class="chip-scroll" id="bi-area-chips"><span class="hint">${esc(L("sliceArea"))}:</span> ${chip("practiceArea", "practiceArea", L("biAll"), "All")}${[...new Set(S.matters.map((m) => m.practiceArea))].map((a) => chip("practiceArea", "practiceArea", a, a)).join("")}</div>
+      <div class="chip-scroll" id="bi-lawyer-chips"><span class="hint">${esc(L("sliceLawyer"))}:</span> ${chip("lawyer", "lawyer", L("biAll"), "All")}${state.S.users.map((u) => chip("lawyer", "lawyer", u.name, u.id)).join("")}</div>
+      <div class="chip-scroll" id="bi-area-chips"><span class="hint">${esc(L("sliceArea"))}:</span> ${chip("practiceArea", "practiceArea", L("biAll"), "All")}${[...new Set(state.S.matters.map((m) => m.practiceArea))].map((a) => chip("practiceArea", "practiceArea", a, a)).join("")}</div>
       <div class="chip-scroll" id="bi-cat-chips"><span class="hint">${esc(L("sliceCategory"))}:</span> ${chip("category", "category", L("biAll"), "All")}${CATEGORIES.map((c) => chip("category", "category", c, c)).join("")}</div>
       <div class="chip-scroll" id="bi-status-chips"><span class="hint">${esc(L("sliceStatus"))}:</span> ${chip("status", "status", L("biAll"), "All")}${["Billable", "Unbilled", "Non-billable"].map((st) => chip("status", "status", L({ Billable: "statusBillable", Unbilled: "statusUnbilled", "Non-billable": "statusNonBillable" }[st]), st)).join("")}</div>
       <div class="chip-scroll" id="bi-billing-chips"><span class="hint">${esc(L("sliceBilling"))}:</span> ${chip("billing", "billing", L("biAll"), "All")}${["Paid", "Invoiced", "Unbilled"].map((b) => chip("billing", "billing", L(b.toLowerCase()), b)).join("")}</div>
@@ -746,7 +750,7 @@ function renderFirmBI(host, highlightMatterId) {
       <div class="fin-ledger">${bi.rows.map((r) => `<div class="fin-ledger-row bi-row ${highlightMatterId === r.matter.id ? "highlight" : ""}"><span class="fin-ledger-item"><strong>${esc(r.matter.name)}</strong> <span class="hint">· ${esc(r.matter.number)}</span></span><span class="fin-ledger-hours">${fmtCAD(r.billed)} · ${fmtCAD(r.collected)} ${esc(L("paid"))}</span><span>${esc(L("finBudgetRemainingShort"))} ${fmtCAD(r.remaining)} (${r.pct}% ${esc(L("finUsed"))})</span></div>`).join("") || `<p class="hint">${esc(L("biNoData"))}</p>`}
       </div>
     </div>`;
-  const rerender = () => { renderFinancials(matter(currentMatterId) || S.matters[0]); renderReports(); };
+  const rerender = () => { renderFinancials(matter(state.currentMatterId) || state.S.matters[0]); renderReports(); };
   host.querySelectorAll("[data-bi-group]").forEach((b) => b.addEventListener("click", () => {
     biSlice[b.dataset.biGroup] = b.dataset.biVal;
     rerender();

@@ -12,6 +12,14 @@ import { buildSeed } from "../seed.js";
 import { summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway, retainerSummary, summarizeBI, RATES, entryDollars, entryRate, entryRateSource, entryBilling, isPossibleDuplicate, buildTimeEntry, findOverlap, ledgerEntries, todayTime, round2h } from "../finance.js";
 import { canDo, LAWYER_ONLY_ACTIONS, roleLabelKey, canEditEntry } from "../permissions.js";
 
+// App-module sources (post-split, Dec 5): app.js was split into state.js /
+// core.js / today.js / review.js / views.js + a slim app.js orchestrator.
+// Marker checks that used to grep app.js now grep the module that owns the
+// code; APP_SRC is the concatenation, for "nowhere in the app" checks.
+const APP_MODULES = ["state.js", "core.js", "today.js", "review.js", "views.js", "app.js"];
+const appSrcFor = (f) => fs.readFileSync(new URL(`../${f}`, import.meta.url), "utf-8");
+const APP_SRC = APP_MODULES.map(appSrcFor).join("\n");
+
 let pass = 0, fail = 0;
 function check(name, cond, extra = "") {
   if (cond) { pass++; console.log(`  PASS ${name}`); }
@@ -131,7 +139,7 @@ for (const jur of ["BC", "AB", "FC"]) {
 }
 // ---- 13. Demo honesty + free stack: no external fetches, no keys ----
 {
-  const src = fs.readFileSync(new URL("../app.js", import.meta.url), "utf-8")
+  const src = APP_SRC
     + fs.readFileSync(new URL("../index.html", import.meta.url), "utf-8")
     + fs.readFileSync(new URL("../rules.js", import.meta.url), "utf-8");
   check("no external fetch/XHR in app code", !/fetch\s*\(\s*["']https?:/.test(src) && !/XMLHttpRequest/.test(src));
@@ -295,10 +303,10 @@ for (const jur of ["BC", "AB", "FC"]) {
   // the matter form exists in app.js.
   const finSrc = fs.readFileSync(new URL("../fin.js", import.meta.url), "utf-8");
   check("alert uses the actual pct, not a fixed 75%/90% label", finSrc.includes("Budget ${full.pct}%") && !finSrc.includes('L("budgetAlert75")') && !finSrc.includes('L("budgetAlert90")'));
-  const appSrc = fs.readFileSync(new URL("../app.js", import.meta.url), "utf-8");
+  const appSrc = appSrcFor("today.js");
   check("Add matter opens a real matter form (openMatterForm/saveMatterForm)", appSrc.includes("function openMatterForm") && appSrc.includes("function saveMatterForm"));
-  check("drag no longer logs a false preview claim", !appSrc.includes("recalculation preview shown"));
-  check("drag shows a preview before applying (pendingDrag)", appSrc.includes("pendingDrag") && appSrc.includes("function confirmDrag"));
+  check("drag no longer logs a false preview claim", !appSrcFor("views.js").includes("recalculation preview shown"));
+  check("drag shows a preview before applying (pendingDrag)", appSrcFor("views.js").includes("pendingDrag") && appSrcFor("views.js").includes("function confirmDrag"));
 }
 // ---- 20. Law Clerk profile: permission matrix + seed ----
 {
@@ -326,10 +334,11 @@ for (const jur of ["BC", "AB", "FC"]) {
     check(`role label for ${u.role} exists in EN + FR`, !!k && k in STRINGS.en && k in STRINGS.fr, String(k));
   }
   // The guards are wired in the app code (not just in the matrix).
-  const appSrc2 = fs.readFileSync(new URL("../app.js", import.meta.url), "utf-8");
+  const appSrc2 = appSrcFor("today.js");
+  const appSrc2b = appSrcFor("review.js");
   const finSrc2 = fs.readFileSync(new URL("../fin.js", import.meta.url), "utf-8");
-  check("verify-critical guard wired in app.js", appSrc2.includes('blockIfLawyerOnly("verifyCritical"'));
-  check("rule-change accept guard wired in app.js", appSrc2.includes('blockIfLawyerOnly("acceptRuleChange"'));
+  check("verify-critical guard wired in today.js", appSrc2.includes('blockIfLawyerOnly("verifyCritical"'));
+  check("rule-change accept guard wired in review.js", appSrc2b.includes('blockIfLawyerOnly("acceptRuleChange"'));
   check("suggestion approve guard wired in fin.js", finSrc2.includes('blockIfLawyerOnly("approveSuggestion"'));
   check("replenishment approve guard wired in fin.js", finSrc2.includes('blockIfLawyerOnly("approveReplenishment"'));
   check("block message names the lawyer profile", STRINGS.en.needsLawyer.includes("switch to the lawyer profile"));
@@ -350,9 +359,9 @@ for (const jur of ["BC", "AB", "FC"]) {
   check("EN calDow is Sun..Sat", JSON.stringify(STRINGS.en.calDow) === JSON.stringify(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]));
   check("FR calDow is dim. lun. mar. mer. jeu. ven. sam.", JSON.stringify(STRINGS.fr.calDow) === JSON.stringify(["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."]));
   check("FR step-3 chip reads natural French (Dans 3 jours, not Pour dans)", STRINGS.fr.step3Chip === "Dans 3 jours");
-  const appSrc3 = fs.readFileSync(new URL("../app.js", import.meta.url), "utf-8");
+  const appSrc3 = appSrcFor("views.js");
   check("calendar headers use the i18n weekdays (no hardcoded Sun/Mon)", !appSrc3.includes('"Sun", "Mon"') && (appSrc3.match(/L\("calDow"\)/g) || []).length === 2);
-  check("storage key is docketca-v3", appSrc3.includes('const KEY = "docketca-v3"'));
+  check("storage key is docketca-v3", appSrcFor("state.js").includes('const KEY = "docketca-v3"'));
   // Desktop wrap: the base row rules wrap; only the <=480px query keeps
   // the meta ellipsis (space genuinely tight there). Calendar chips keep
   // theirs (not touched here).
@@ -489,9 +498,9 @@ for (const jur of ["BC", "AB", "FC"]) {
   check("localStamp(Dec 5, 19:30 local) reads Dec 5 19:30", localStamp(new Date(2026, 11, 5, 19, 30)) === "2026-12-05 19:30", localStamp(new Date(2026, 11, 5, 19, 30)));
   check("localStamp just after midnight stays the same day", localStamp(new Date(2026, 11, 5, 0, 5)) === "2026-12-05 00:05");
   check("localStamp pads single digits", localStamp(new Date(2026, 0, 3, 9, 7)) === "2026-01-03 09:07");
-  const appSrc = fs.readFileSync(new URL("../app.js", import.meta.url), "utf-8");
-  check("app.js no longer stamps audit/verification times with toISOString (UTC)", !appSrc.includes("toISOString().slice(0, 16)"));
-  check("app.js stamps the audit log with localStamp", appSrc.includes("localStamp(new Date())"));
+  const appSrc = APP_SRC;
+  check("app modules no longer stamp audit/verification times with toISOString (UTC)", !appSrc.includes("toISOString().slice(0, 16)"));
+  check("app modules stamp the audit log with localStamp", appSrc.includes("localStamp(new Date())"));
 }
 // ---- 25. Today's logged time, from the shared ledger (Dec 5) ----
 {
@@ -515,7 +524,7 @@ for (const jur of ["BC", "AB", "FC"]) {
 // ---- 26. Delete confirmation, Timeline re-render, rounded hours, no rate on fixed-fee summaries (Dec 5 UAT, commit 0b7c2b2) ----
 {
   const finSrc = fs.readFileSync(new URL("../fin.js", import.meta.url), "utf-8");
-  const appSrc = fs.readFileSync(new URL("../app.js", import.meta.url), "utf-8");
+  const coreSrc = appSrcFor("core.js");
   const htmlSrc = fs.readFileSync(new URL("../index.html", import.meta.url), "utf-8");
   // 1. Delete no longer uses native confirm() — the live-browser harness
   // auto-dismisses native dialogs, so a Delete confirmed that way never
@@ -523,12 +532,12 @@ for (const jur of ["BC", "AB", "FC"]) {
   // it registered page.on("dialog", d => d.accept()).
   check("fin.js no longer calls native confirm() for delete", !finSrc.includes('confirm(L("twDeleteConfirm"))'));
   check("delete uses the in-app confirmation", finSrc.includes('await confirmInApp(L("twDeleteConfirm")'));
-  check("app.js provides confirmInApp and exports it", appSrc.includes("function confirmInApp") && appSrc.includes("confirmInApp,"));
+  check("core.js provides confirmInApp and exports it", coreSrc.includes("export function confirmInApp"));
   check("index.html has the confirm sheet", htmlSrc.includes('id="confirm-sheet"') && htmlSrc.includes('id="confirm-ok"') && htmlSrc.includes('id="confirm-cancel"'));
   // 2. The Timeline re-renders after a ledger change: twConfirm, delete,
   // approve and reject all re-render the whole matter detail (financials
   // + docket/Timeline), not just the financials.
-  check("rerenderMatterAfterChange re-renders the matter detail when one is open", finSrc.includes("if (currentMatterId) renderMatterDetail();"));
+  check("rerenderMatterAfterChange re-renders the matter detail when one is open", finSrc.includes("if (state.currentMatterId) renderMatterDetail();"));
   for (const site of ["rerenderMatterAfterChange(m);"]) {
     check(`fin.js re-renders the matter after a ledger change (${site})`, finSrc.includes(site));
   }
@@ -554,17 +563,19 @@ for (const jur of ["BC", "AB", "FC"]) {
 // ---- 27. In-app confirms for send/reset/discard, suggestion hours at the source, Timeline same-minute order (Dec 5 UAT leftovers) ----
 {
   const finSrc = fs.readFileSync(new URL("../fin.js", import.meta.url), "utf-8");
-  const appSrc = fs.readFileSync(new URL("../app.js", import.meta.url), "utf-8");
+  const appSrc = APP_SRC;
+  const viewsSrc = appSrcFor("views.js");
+  const stateSrc = appSrcFor("state.js");
   // 1. The last three native confirm() calls are gone — client-update
   // send, reset demo, discard review. Same auto-dismiss hazard as the
   // Delete bug: in the live-browser harness a native dialog
   // auto-dismisses, confirm() returns false, and nothing happens — a
   // Reset demo tap would do nothing at all. All three use confirmInApp.
   check("no native confirm() call remains (send/reset/discard)", !appSrc.includes("confirm(L(") && !appSrc.includes("confirm(`") && !finSrc.includes("confirm(L("), "comments may still mention confirm()");
-  check("client-update send uses the in-app sheet", appSrc.includes("await confirmInApp(`${L(\"clientUpdate\")"));
-  check("reset demo uses the in-app sheet", appSrc.includes('await confirmInApp(L("resetConfirm"), L("resetDemo"))'));
-  check("discard review uses the in-app sheet", appSrc.includes('await confirmInApp(L("discardReviewBody")'));
-  check("exactly three in-app confirms in app.js (send, reset, discard)", (appSrc.split("await confirmInApp(").length - 1) === 3);
+  check("client-update send uses the in-app sheet", viewsSrc.includes("await confirmInApp(`${L(\"clientUpdate\")"));
+  check("reset demo uses the in-app sheet", viewsSrc.includes('await confirmInApp(L("resetConfirm"), L("resetDemo"))'));
+  check("discard review uses the in-app sheet", appSrcFor("app.js").includes('await confirmInApp(L("discardReviewBody")'));
+  check("exactly three in-app confirms in the app modules (send, reset, discard)", (appSrc.split("await confirmInApp(").length - 1) === 3);
   // 2. Suggested hours, rounded at the source: Chromium's accessibility
   // tree exposes a number input's value as a 32-bit float, so the input
   // showed "0.2" while a screen reader heard 0.20000000298023224
@@ -574,17 +585,17 @@ for (const jur of ["BC", "AB", "FC"]) {
   // hour, so the stored value itself is rounded, not just the render.
   check("suggestion hours input is text + decimal keyboard, not number", finSrc.includes('type="text" inputmode="decimal" class="sg-hours"'));
   check("no number-type suggestion hours input remains", !finSrc.includes('type="number" class="sg-hours"'));
-  check("load() rounds suggested hours at the source", appSrc.includes("for (const sg of fin.suggested || []) sg.hours = round2h(sg.hours);"));
-  check("app.js imports round2h for the load-time rounding", appSrc.includes("round2h } from \"./finance.js\""));
+  check("load() rounds suggested hours at the source", stateSrc.includes("for (const sg of fin.suggested || []) sg.hours = round2h(sg.hours);"));
+  check("state.js imports round2h for the load-time rounding", stateSrc.includes("round2h } from \"./finance.js\""));
   check("load-time rounding fixes the float32 long form in stored state", round2h(0.20000000298023224) === 0.2);
   // 3. Timeline same-minute order: activity stamps are minute-precision,
   // so a log and its deletion in one minute tie on `at`. Array.sort is
-  // stable and S.activity is newest-first, so the bare sort listed the
-  // newer deletion first. The secondary key (-S.activity index) restores
+  // stable and state.S.activity is newest-first, so the bare sort listed the
+  // newer deletion first. The secondary key (-state.S.activity index) restores
   // true insertion order within a tied minute.
-  check("timeline sort carries a same-minute secondary key", appSrc.includes("_seq: -S.activity.indexOf(a)") && appSrc.includes("|| (a._seq - b._seq)"));
+  check("timeline sort carries a same-minute secondary key", viewsSrc.includes("_seq: -state.S.activity.indexOf(a)") && viewsSrc.includes("|| (a._seq - b._seq)"));
   // The comparator itself, applied to the exact tied case: the deletion
-  // (newer, S.activity index 0) must sort AFTER the log line (index 1).
+  // (newer, state.S.activity index 0) must sort AFTER the log line (index 1).
   const tied = [
     { at: "2026-12-05 20:29", what: "Deleted time entry", _seq: -0 },
     { at: "2026-12-05 20:29", what: "Logged time", _seq: -1 },
@@ -593,17 +604,17 @@ for (const jur of ["BC", "AB", "FC"]) {
 }
 // ---- 28. Final polish: per-item rule-change review, no-op cascade log, plain-words sheet wordings (Dec 5 UAT of 7dec1ef) ----
 {
-  const appSrc = fs.readFileSync(new URL("../app.js", import.meta.url), "utf-8");
+  const appSrc = appSrcFor("review.js");
   // 1. "Review each" opens a per-item reviewer IN the centre. It used to
   // jump to Today and open the Why panel for the first pending deadline —
   // a dead end: the Why panel has no accept/reject for a rule change, so
   // every tap re-opened the same first item and nothing was ever decided.
   check("Review each no longer routes to the Why panel", !appSrc.includes('if (a) { const dl = deadline(a.deadlineId); if (dl) selectDeadline(dl.id); showView("today"); }'));
-  check("Review each opens the per-item reviewer", appSrc.includes("rcReview = { rcId: rc.id, pos: 0 }"));
+  check("Review each opens the per-item reviewer", appSrc.includes("state.rcReview = { rcId: rc.id, pos: 0 }"));
   check("reviewer has Accept new date / Keep old date / Back to list", appSrc.includes("rc-accept-one") && appSrc.includes("rc-keep-one") && appSrc.includes("rc-back") && appSrc.includes('L("rcAcceptNew")') && appSrc.includes('L("rcKeepOld")') && appSrc.includes('L("rcBackToList")'));
   check("reviewer shows its position (Reviewing i of n)", appSrc.includes('L("rcReviewing")'));
-  check("reviewer advances to the next pending item at the same position", appSrc.includes("rcReview.pos = Math.min(rcReview.pos, left.length - 1)"));
-  check("reviewer resolves the change when nothing is pending", appSrc.includes('rc.status = "resolved"; rcReview = null; toast(L("rcAllReviewed")'));
+  check("reviewer advances to the next pending item at the same position", appSrc.includes("state.rcReview.pos = Math.min(state.rcReview.pos, left.length - 1)"));
+  check("reviewer resolves the change when nothing is pending", appSrc.includes('rc.status = "resolved"; state.rcReview = null; toast(L("rcAllReviewed")'));
   // The resolve must be persisted: saving before the status assignment
   // used to leave status "open" in storage with every item decided
   // (the change then counted as open forever in Reports).
@@ -617,7 +628,7 @@ for (const jur of ["BC", "AB", "FC"]) {
   check("rcReviewing is translated in FR", STRINGS.fr.rcReviewing === "Révision {i} sur {n}");
   // 2. Cascade preview no-op: confirming an unchanged trigger must not
   // log "Trigger date moved → <the same date>; 0 deadlines recalculated".
-  check("cascade confirm logs the move only when the trigger changed", appSrc.includes("if (pendingCascade.newTriggerDate !== prevTrigger) log("));
+  check("cascade confirm logs the move only when the trigger changed", appSrc.includes("if (state.pendingCascade.newTriggerDate !== prevTrigger) log("));
   const s = buildSeed();
   const chen = s.matters.find((m) => m.name.includes("Chen"));
   const trig = { date: chen.triggerDate, time: chen.triggerTime, event: chen.triggerEvent };
@@ -628,15 +639,44 @@ for (const jur of ["BC", "AB", "FC"]) {
   check("discard body names the proposed dates", STRINGS.en.discardReviewBody === "Discard this review? The {n} proposed dates will not be applied.");
   check("discard body is translated in FR", STRINGS.fr.discardReviewBody === "Abandonner cette révision ? Les {n} dates proposées ne seront pas appliquées.");
   check("discard body fills in the proposal count", STRINGS.en.discardReviewBody.replace("{n}", 5) === "Discard this review? The 5 proposed dates will not be applied.");
-  check("discard call passes the count to the body", appSrc.includes('L("discardReviewBody").replace("{n}", S.orders[0].proposed.length)'));
+  check("discard call passes the count to the body", appSrcFor("app.js").includes('L("discardReviewBody").replace("{n}", state.S.orders[0].proposed.length)'));
   // 4. Send sheet ends in plain words, not "Lawyer approval required: Send?".
   check("send tail reads as a plain question", STRINGS.en.sendConfirmTail === "Send this update to the client? Lawyer approval required.");
   check("send tail is translated in FR", STRINGS.fr.sendConfirmTail === "Envoyer cette mise à jour au client ? L'approbation d'un avocat est requise.");
-  check("send sheet uses the new tail", appSrc.includes('L("sendConfirmTail")'));
-  check("send sheet no longer ends with 'Lawyer approval required: Send?'", !appSrc.includes('${L("approveRequired")}: ${L("send")}?'));
+  check("send sheet uses the new tail", appSrcFor("views.js").includes('L("sendConfirmTail")'));
+  check("send sheet no longer ends with 'Lawyer approval required: Send?'", !appSrcFor("views.js").includes('${L("approveRequired")}: ${L("send")}?'));
+}
+// ---- 29. Tiny nits round (Dec 5 UAT of 15e1a37 + edcdc23) ----
+{
+  const appSrc = APP_SRC;
+  const css = fs.readFileSync(new URL("../styles.css", import.meta.url), "utf-8");
+  // 1. "Review each" first tap did nothing; the second tap opened the
+  // reviewer. Root cause, proven in a headless repro: the fixed toast
+  // (3.2 s, z-70) sat over the button at phone widths, so the tap hit the
+  // toast and never reached the button — the reviewer code was fine. The
+  // toast carries no buttons, so it takes no pointer events; the undo bar
+  // keeps them only on its Undo button.
+  check("toast takes no pointer events (cannot swallow taps)", /\.toast\s*\{[^}]*pointer-events:\s*none/.test(css));
+  check("undo bar takes no pointer events except its Undo button", /\.undo-bar\s*\{[^}]*pointer-events:\s*none/.test(css) && /\.undo-bar button\s*\{[^}]*pointer-events:\s*auto/.test(css));
+  check("toast has no click handler (nothing to lose by passing taps through)", !appSrc.includes('$("toast").onclick') && !appSrc.includes('toast").addEventListener'));
+  // 2. Cascade preview with an unchanged trigger must say plainly that
+  // nothing changed — it used to borrow the Today empty-state line
+  // ("Nothing due this week") and the notify-owners note.
+  check("unchanged-trigger body says nothing changed (EN)", STRINGS.en.cascadeNoChange === "Nothing changed — the trigger date is the same, so no dates move.");
+  check("unchanged-trigger body is translated (FR)", STRINGS.fr.cascadeNoChange === "Rien n'a changé — la date de déclenchement est la même, donc aucune date ne bouge.");
+  check("unchanged-trigger note says nobody is notified (EN)", STRINGS.en.cascadeNoChangeNote === "No dates move, so nobody is notified.");
+  check("unchanged-trigger note is translated (FR)", STRINGS.fr.cascadeNoChangeNote === "Aucune date ne bouge, donc personne n'est avisé.");
+  check("openCascade uses the no-change copy when there are no rows", appSrcFor("review.js").includes('L("cascadeNoChange")') && appSrcFor("review.js").includes('L("cascadeNoChangeNote")'));
+  check("openCascade no longer shows 'Nothing due this week' for an unchanged trigger", !appSrcFor("review.js").includes(': `<p>${esc(L("nothingDue"))}</p>`'));
+  check("applyLang keeps the note honest if the language toggles mid-preview", appSrcFor("core.js").includes('state.pendingCascade && state.pendingCascade.rows.length === 0 ? L("cascadeNoChangeNote") : L("notifyOwners")'));
+  // 3. First load: the welcome sheet (bottom sheet, up to 88vh, centred)
+  // covered the sticky Why panel's left 46px (measured 46x361 px at
+  // desktop widths). The panel stays hidden until setup is done, then
+  // appears in its column with the first deadline.
+  check("renderWhy hides the panel while setup is not done", appSrcFor("today.js").includes('if (!state.S.setupDone) { panel.classList.add("hidden"); return; }'));
 }
 // ---- 18. Syntax: all JS files parse ----
-for (const f of ["rules.js", "i18n.js", "seed.js", "finance.js", "app.js", "fin.js", "permissions.js"]) {
+for (const f of ["rules.js", "i18n.js", "seed.js", "finance.js", "state.js", "core.js", "today.js", "review.js", "views.js", "app.js", "fin.js", "permissions.js"]) {
   try { execSync(`node --check ${f}`, { cwd: new URL("..", import.meta.url).pathname, stdio: "pipe" }); check(`node --check ${f}`, true); }
   catch { check(`node --check ${f}`, false); }
 }

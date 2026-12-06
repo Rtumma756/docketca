@@ -257,16 +257,25 @@ label small { display: block; font-weight: 400; margin-top: 4px; }
 .cmdk-item.active, .cmdk-item:hover { background: #eef4ff; }
 
 /* Undo bar + toast */
+/* Undo bar + toast — both are fixed to the bottom of the viewport and
+   must never eat taps meant for the content beneath them. A toast (3.2 s)
+   sitting over the "Review each" button swallowed the first tap in the
+   Dec 5 UAT: the tap hit the toast, nothing happened, and only the second
+   tap — after the toast auto-hid — reached the button. The toast carries
+   no buttons, so it takes no pointer events at all; the undo bar keeps
+   them only on its Undo button. */
 .undo-bar {
   position: fixed; left: 50%; transform: translateX(-50%); bottom: 76px; z-index: 70;
   background: var(--navy); color: #fff; border-radius: 999px; padding: 8px 8px 8px 16px;
   display: flex; gap: 12px; align-items: center; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,.3);
+  pointer-events: none;
 }
-.undo-bar button { background: #fff; color: var(--navy); border: 0; border-radius: 999px; padding: 8px 16px; font-weight: 800; min-height: 40px; }
+.undo-bar button { background: #fff; color: var(--navy); border: 0; border-radius: 999px; padding: 8px 16px; font-weight: 800; min-height: 40px; pointer-events: auto; }
 .toast {
   position: fixed; left: 50%; transform: translateX(-50%); bottom: 24px; z-index: 70;
   background: var(--navy); color: #fff; border-radius: 10px; padding: 12px 18px; font-weight: 600;
   box-shadow: 0 8px 24px rgba(0,0,0,.3); max-width: calc(100% - 32px);
+  pointer-events: none;
 }
 
 /* Dropzone */

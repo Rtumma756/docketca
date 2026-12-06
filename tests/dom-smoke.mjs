@@ -44,6 +44,11 @@ await page.waitForTimeout(600);
 
 // Setup modal (W1) shows on first load; complete it.
 check("setup modal visible on first load", await page.locator("#setup-modal:not(.hidden)").count() === 1);
+// First load: the welcome sheet is up and the Why panel must NOT be
+// visible behind it — the sheet's right edge used to cover the sticky
+// panel's left 46px (measured 46x361 px at desktop widths, Dec 5 UAT).
+// The panel appears in its column once setup is done (checked below).
+check("Why panel hidden while the welcome sheet is up", await page.locator("#why-panel.hidden").count() === 1);
 await page.click("#setup-done");
 await page.waitForTimeout(400);
 check("setup modal closes", await page.locator("#setup-modal.hidden").count() === 1);
@@ -789,6 +794,62 @@ await page.waitForTimeout(300);
 await page.click("#confirm-ok");
 await page.waitForTimeout(400);
 check("confirming reset re-seeds the demo (no client updates, seeded matters back)", (await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("docketca-v3")); return s.clientUpdates.length === 0 && s.matters.length >= 3; })));
+
+// "Review each" first tap (Dec 5 UAT): with the setup toast still up, a
+// raw coordinate tap on the button used to hit the toast and do nothing;
+// only the second tap — after the toast auto-hid — opened the reviewer.
+// The toast now takes no pointer events, so the first tap reaches the
+// button even while the toast is visible. Proved on a fresh 390px touch
+// page, where the toast used to cover the button's centre.
+{
+  const ctx2 = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  const p2 = await ctx2.newPage();
+  p2.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  p2.on("pageerror", (e) => errors.push(String(e)));
+  p2.on("dialog", (d) => { dialogs.push(`${d.type()}: ${d.message()}`); d.dismiss(); });
+  await p2.goto(base + "/", { waitUntil: "networkidle" });
+  await p2.waitForTimeout(400);
+  await p2.click("#setup-done"); // fires the 3.2 s toast
+  await p2.waitForTimeout(200);
+  await p2.evaluate(() => document.querySelector('[data-step="3"]').click());
+  await p2.waitForTimeout(200);
+  await p2.click("#rule-change-open");
+  await p2.waitForTimeout(300);
+  check("setup toast is still up when the centre opens (test precondition)", await p2.locator("#toast:not(.hidden)").count() === 1);
+  const topEl = await p2.evaluate(() => {
+    const b = document.querySelector(".rc-review").getBoundingClientRect();
+    const el = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+    return el ? (el.id || el.className || el.tagName) : "none";
+  });
+  check("toast no longer sits on top of the button (pointer-events: none)", String(topEl).includes("rc-review"), `top element: ${topEl}`);
+  const box = await p2.locator(".rc-review").boundingBox();
+  await p2.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2); // raw tap, no scroll-into-view
+  await p2.waitForTimeout(400);
+  check("first coordinate tap on Review each opens the reviewer (toast visible)", await p2.locator(".rc-review-box").count() === 1);
+  await ctx2.close();
+}
+
+// Cascade preview with an unchanged trigger (Dec 5 UAT): the dialog used
+// to read "Nothing due this week" + "Owners of changed dates will be
+// notified once, in a single message." when nothing moved.
+await page.click("#nav-matters");
+await page.waitForTimeout(400);
+await page.click(".matter-card");
+await page.waitForTimeout(400);
+await page.click("#m-trigger-save"); // trigger date already = current one
+await page.waitForTimeout(400);
+check("unchanged-trigger preview says nothing changed", (await page.locator("#cascade-body").innerText()).includes("Nothing changed") && (await page.locator("#cascade-body").innerText()).includes("no dates move"));
+check("unchanged-trigger preview does not borrow the Today empty line", !(await page.locator("#cascade-body").innerText()).includes("Nothing due this week"));
+check("unchanged-trigger note says nobody is notified", (await page.locator("#cascade-note").innerText()).includes("nobody is notified"));
+await page.click("#cascade-cancel");
+await page.click("#lang-toggle");
+await page.waitForTimeout(300);
+await page.click("#m-trigger-save");
+await page.waitForTimeout(400);
+check("unchanged-trigger copy is translated in FR", (await page.locator("#cascade-body").innerText()).includes("Rien n'a changé") && (await page.locator("#cascade-note").innerText()).includes("personne n'est avisé"));
+await page.click("#cascade-cancel");
+await page.click("#lang-toggle"); // back to EN
+await page.waitForTimeout(300);
 
 check("no console/page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 check("no native dialogs appeared anywhere (delete uses the in-app sheet)", dialogs.length === 0, dialogs.slice(0, 3).join(" | "));
