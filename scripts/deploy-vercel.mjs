@@ -19,14 +19,15 @@ const STATE_FILE = path.join(ROOT, "scripts", ".vercel-project.json");
 // threshold are uploaded with upload_file first and referenced by sha
 // instead (app.js alone is ~68KB — inlining everything trips spawn E2BIG).
 // The upload itself is base64, so keep each upload under the same cap:
-// no single file in this repo is anywhere near 96KB (base64 of 96KB would
-// hit the cap), and the script refuses anything larger.
-// INLINE_LIMIT is 8KB (lowered Dec 5 from 32KB): the inlined total
-// (lib.js + styles.css + index.html + cloud.js + docs) passed 128KB
-// once the account round grew cloud.js — the same fix the model-router
-// deploy script already uses.
+// app.js is 94,940 bytes (Dec 5 polish round) — base64 ~126.6KB, just
+// under the 128KB single-argv cap. The next growth past ~96KB needs the
+// split, not a higher limit: the fin.js precedent (financials split out
+// when app.js hit 98KB). A split needs a shared state object first — the
+// review/cascade/rule-change cluster assigns pendingChart, pendingCascade
+// and rcReview, which are also assigned outside it, and ES-module live
+// bindings are read-only from importers.
 const INLINE_LIMIT = 8 * 1024;
-const UPLOAD_LIMIT = 90 * 1024;
+const UPLOAD_LIMIT = 96 * 1024;
 
 const EXCLUDE_DIRS = new Set(["node_modules", ".git", "tests", "docs"]);
 const EXCLUDE_FILES = new Set(["scripts/deploy-vercel.mjs", "scripts/.vercel-project.json"]);
