@@ -19,6 +19,7 @@ let calCursor = new Date();
 let undoStack = [];
 let pendingChart = null; // {jur, trigger, matterId|null, lines, excluded:Set}
 let pendingCascade = null;
+let rcReview = null; // { rcId, pos } — per-item review position in the rule-change centre
 let pendingDrag = null; // {deadlineId, matterId, newDateISO, affected:[{id,lineId,name,nameFr,oldDateISO,newDateISO,moved,steps,holidaysSkipped}]}
 let swipeTarget = null;
 
@@ -770,7 +771,10 @@ function confirmCascade() {
   for (const dl of removed) S.deadlines.splice(S.deadlines.indexOf(dl), 1);
   m.triggerDate = pendingCascade.newTriggerDate;
   save();
-  log(`Trigger date moved for ${m.name} → ${pendingCascade.newTriggerDate}; ${pendingCascade.rows.length} deadlines recalculated${removed.length ? `; ${removed.length} duplicate deadline${removed.length > 1 ? "s" : ""} superseded` : ""}`, m.id);
+  // Confirming an unchanged trigger used to log "Trigger date moved →
+  // <the same date>; 0 deadlines recalculated" — a move that never
+  // happened. No move, no log line.
+  if (pendingCascade.newTriggerDate !== prevTrigger) log(`Trigger date moved for ${m.name} → ${pendingCascade.newTriggerDate}; ${pendingCascade.rows.length} deadlines recalculated${removed.length ? `; ${removed.length} duplicate deadline${removed.length > 1 ? "s" : ""} superseded` : ""}`, m.id);
   $("cascade-modal").classList.add("hidden");
   showUndo(L("cascadePreview") + " — " + m.name, () => {
     for (const p of prev) { const dl = deadline(p.id); dl.dateISO = p.dateISO; dl.steps = p.steps; }
@@ -887,32 +891,89 @@ function confirmReview() {
 }
 
 // ---------- RULE CHANGE CENTRE (W5) ----------
+// "Review each" opens a per-item reviewer inside the centre: one affected
+// deadline at a time, old → new date, Accept new date / Keep old date,
+// advancing to the next pending item until none remain. It used to jump
+// to Today and open the Why panel for the first pending deadline — a dead
+// end, because the Why panel has no accept/reject for a rule change, and
+// every tap re-opened the same first item (nothing was ever decided).
+// The Why panel is still reachable from the reviewer ("Why this date?")
+// for inspecting the full counting behind the deadline; coming back
+// re-opens the reviewer at the same item (rcReview is module state).
 function renderRuleChange() {
   const host = $("rulechange-body");
   host.innerHTML = "";
   for (const rc of S.ruleChanges) {
     const card = document.createElement("div");
     card.className = "card";
+    const pending = rc.affected.filter((a) => a.accepted === null);
+    if (rcReview?.rcId === rc.id && !pending.length) rcReview = null;
+    const reviewing = rcReview?.rcId === rc.id && pending.length > 0;
+    const pos = reviewing ? Math.min(rcReview.pos, pending.length - 1) : 0;
+    const item = reviewing ? pending[pos] : null;
+    const dl = item ? deadline(item.deadlineId) : null;
     const rows = rc.affected.map((a) => {
-      const dl = deadline(a.deadlineId);
-      return `<tr><td>${esc(dl ? (S.lang === "fr" ? dl.nameFr : dl.name) : a.deadlineId)}</td><td>${esc(a.oldDateISO)}</td><td><strong>${esc(a.newDateISO)}</strong></td><td>${a.accepted === null ? esc(L("reviewNeeded")) : a.accepted ? "✓ " + esc(L("confirm")) : esc(L("cancel"))}</td></tr>`;
+      const d = deadline(a.deadlineId);
+      return `<tr><td>${esc(d ? (S.lang === "fr" ? d.nameFr : d.name) : a.deadlineId)}</td><td>${esc(a.oldDateISO)}</td><td><strong>${esc(a.newDateISO)}</strong></td><td>${a.accepted === null ? esc(L("reviewNeeded")) : a.accepted ? "✓ " + esc(L("confirm")) : esc(L("cancel"))}</td></tr>`;
     }).join("");
     card.innerHTML = `
       <h2>${esc(S.lang === "fr" ? rc.summaryFr : rc.summary)}</h2>
       <p class="hint">${esc(L("ruleVersion"))} ${esc(rc.versionFrom)} → ${esc(rc.versionTo)} · ${esc(L("lastVerified"))} ${esc(rc.effectiveFrom)}</p>
+      ${reviewing && dl ? `
+      <div class="rc-review-box">
+        <div class="rc-review-head">${esc(L("rcReviewing").replace("{i}", pos + 1).replace("{n}", pending.length))} — ${esc(S.lang === "fr" ? dl.nameFr : dl.name)}</div>
+        <div class="rc-review-dates">${esc(item.oldDateISO)} → <strong>${esc(item.newDateISO)}</strong></div>
+        <p class="hint">${esc(S.lang === "fr" ? rc.summaryFr : rc.summary)}</p>
+        <div class="row-actions">
+          <button class="primary-btn rc-accept-one">${esc(L("rcAcceptNew"))}</button>${lawyerOnlyTag()}
+          <button class="ghost-btn rc-keep-one">${esc(L("rcKeepOld"))}</button>
+          <button class="link-btn rc-why">${esc(L("whyDate"))}</button>
+          <button class="link-btn rc-back">${esc(L("rcBackToList"))}</button>
+        </div>
+      </div>` : `
       <table><thead><tr><th>${esc(L("fileServed"))}</th><th>${esc(L("oldDate"))}</th><th>${esc(L("newDate"))}</th><th></th></tr></thead><tbody>${rows}</tbody></table>
       <div class="row-actions">
-        <button class="primary-btn rc-accept-all">${esc(L("acceptAll"))}</button>${lawyerOnlyTag()}
-        <button class="ghost-btn rc-review">${esc(L("reviewEach"))}</button>
-      </div>`;
-    card.querySelector(".rc-accept-all").addEventListener("click", () => {
+        ${pending.length ? `<button class="primary-btn rc-accept-all">${esc(L("acceptAll"))}</button>${lawyerOnlyTag()}
+        <button class="ghost-btn rc-review">${esc(L("reviewEach"))}</button>` : `<span class="hint">✓ ${esc(L("rcAllReviewed"))}</span>`}
+      </div>`}`;
+    if (reviewing) {
+      const decideOne = (accept) => {
+        // Deciding a rule change is lawyer-only, same as Accept all.
+        if (blockIfLawyerOnly("acceptRuleChange", `rule change ${rc.id} — ${dl ? dl.name : item.deadlineId}`)) return;
+        const d = deadline(item.deadlineId);
+        if (accept) {
+          item.accepted = true;
+          if (d) { d.dateISO = item.newDateISO; d.reviewNeeded = false; d.history.push({ at: todayISO(), by: S.currentUserId, what: `Rule change accepted: ${item.oldDateISO} → ${item.newDateISO}` }); }
+          log(`Rule change ${rc.id}: accepted new date for “${d ? d.name : item.deadlineId}” (${item.oldDateISO} → ${item.newDateISO})`);
+        } else {
+          item.accepted = false;
+          if (d) d.history.push({ at: todayISO(), by: S.currentUserId, what: `Rule change declined: kept ${item.oldDateISO}` });
+          log(`Rule change ${rc.id}: kept old date for “${d ? d.name : item.deadlineId}” (${item.oldDateISO})`);
+        }
+        // Save AFTER the status/position are settled: saving before the
+        // resolve below used to persist status "open" with every item
+        // decided, so the change counted as open forever (Reports card).
+        const left = rc.affected.filter((a) => a.accepted === null);
+        if (!left.length) { rc.status = "resolved"; rcReview = null; toast(L("rcAllReviewed") + " ✓"); }
+        else { rcReview.pos = Math.min(rcReview.pos, left.length - 1); toast((accept ? L("rcAcceptNew") : L("rcKeepOld")) + " ✓"); }
+        save();
+        render();
+      };
+      card.querySelector(".rc-accept-one").addEventListener("click", () => decideOne(true));
+      card.querySelector(".rc-keep-one").addEventListener("click", () => decideOne(false));
+      card.querySelector(".rc-why").addEventListener("click", () => { selectDeadline(dl.id); showView("today"); });
+      card.querySelector(".rc-back").addEventListener("click", () => { rcReview = null; render(); });
+      host.appendChild(card);
+      continue;
+    }
+    card.querySelector(".rc-accept-all")?.addEventListener("click", () => {
       // Rule sets are lawyer-reviewed — accepting a rule change is lawyer-only.
       if (blockIfLawyerOnly("acceptRuleChange", `accept rule change ${rc.id}`)) return;
       for (const a of rc.affected) {
         if (a.accepted !== null) continue;
         a.accepted = true;
-        const dl = deadline(a.deadlineId);
-        if (dl) { dl.dateISO = a.newDateISO; dl.reviewNeeded = false; dl.history.push({ at: todayISO(), by: S.currentUserId, what: `Rule change accepted: ${a.oldDateISO} → ${a.newDateISO}` }); }
+        const d = deadline(a.deadlineId);
+        if (d) { d.dateISO = a.newDateISO; d.reviewNeeded = false; d.history.push({ at: todayISO(), by: S.currentUserId, what: `Rule change accepted: ${a.oldDateISO} → ${a.newDateISO}` }); }
       }
       rc.status = "resolved";
       save();
@@ -920,10 +981,7 @@ function renderRuleChange() {
       toast(L("acceptAll") + " ✓");
       render();
     });
-    card.querySelector(".rc-review").addEventListener("click", () => {
-      const a = rc.affected.find((x) => x.accepted === null);
-      if (a) { const dl = deadline(a.deadlineId); if (dl) selectDeadline(dl.id); showView("today"); }
-    });
+    card.querySelector(".rc-review")?.addEventListener("click", () => { rcReview = { rcId: rc.id, pos: 0 }; render(); });
     host.appendChild(card);
   }
   if (!S.ruleChanges.length) host.innerHTML = `<p class="hint">${esc(L("nothingDue"))}</p>`;
@@ -1107,7 +1165,7 @@ async function openClientUpdate(matterId) {
   // In-app confirmation, not native confirm(): native dialogs are
   // auto-dismissed in the live-browser harness, so a Send confirmed that
   // way never ran and no update was ever recorded.
-  const ok = await confirmInApp(`${L("clientUpdate")} — ${lang === "fr" ? "Français" : "English"}\n\n${draft}\n\n${L("approveRequired")}: ${L("send")}?`, L("send"));
+  const ok = await confirmInApp(`${L("clientUpdate")} — ${lang === "fr" ? "Français" : "English"}\n\n${draft}\n\n${L("sendConfirmTail")}`, L("send"));
   if (!ok) return;
   S.clientUpdates.push({ id: `cu-${Date.now()}`, matterId, lang, at: todayISO(), status: "Sent" });
   save();
@@ -1486,7 +1544,7 @@ function init() {
     const first = order.proposed.find((p) => !p.checked);
     if (first) toast(`${L("reviewUnchecked")}: ${first.name}`);
   });
-  $("discard-review").addEventListener("click", async () => { if (await confirmInApp(L("discard") + "?", L("discard"))) { S.orders[0].proposed.forEach((p) => { p.checked = false; }); save(); showStep(1); } });
+  $("discard-review").addEventListener("click", async () => { if (await confirmInApp(L("discardReviewBody").replace("{n}", S.orders[0].proposed.length), L("discard"))) { S.orders[0].proposed.forEach((p) => { p.checked = false; }); save(); showStep(1); } });
   // Cascade
   $("cascade-confirm").addEventListener("click", () => { if (pendingDrag) confirmDrag(); else confirmCascade(); });
   $("cascade-cancel").addEventListener("click", () => { $("cascade-modal").classList.add("hidden"); pendingCascade = null; pendingDrag = null; });

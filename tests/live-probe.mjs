@@ -48,7 +48,11 @@ check("finance.js served rounds hours to 2 decimals", financeJs.includes("round2
 check("app.js served contains the in-app confirmation (no native confirm() for delete)", appJs.includes("confirmInApp") && appJs.includes("confirm-sheet"));
 check("app.js served asks client-update send via the in-app sheet", appJs.includes("await confirmInApp(`${L(\"clientUpdate\")"));
 check("app.js served asks reset demo via the in-app sheet", appJs.includes('await confirmInApp(L("resetConfirm"), L("resetDemo"))'));
-check("app.js served asks discard review via the in-app sheet", appJs.includes('await confirmInApp(L("discard") + "?", L("discard"))'));
+check("app.js served asks discard review via the in-app sheet", appJs.includes('confirmInApp(L("discardReviewBody")'));
+check("app.js served has the per-item rule-change reviewer", appJs.includes("rcReview") && appJs.includes("rc-accept-one") && appJs.includes("rc-keep-one") && appJs.includes('L("rcReviewing")'));
+check("app.js served no longer routes Review each to the Why panel", !appJs.includes('if (a) { const dl = deadline(a.deadlineId); if (dl) selectDeadline(dl.id); showView("today"); }'));
+check("app.js served skips the cascade log when the trigger is unchanged", appJs.includes("if (pendingCascade.newTriggerDate !== prevTrigger) log("));
+check("i18n.js served has the plain-words sheet wordings", (await get("/i18n.js")).text.includes("sendConfirmTail") && (await get("/i18n.js")).text.includes("Send this update to the client? Lawyer approval required.") && (await get("/i18n.js")).text.includes("discardReviewBody") && (await get("/i18n.js")).text.includes("will not be applied"));
 check("app.js served has no native confirm() call left", !appJs.includes("confirm(L(") && !appJs.includes("confirm(`"));
 check("fin.js served renders suggestion hours as a text input with decimal keyboard", finJs.includes('type="text" inputmode="decimal" class="sg-hours"'));
 check("fin.js served has no number-type suggestion hours input", !finJs.includes('type="number" class="sg-hours"'));

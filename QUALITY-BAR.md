@@ -341,10 +341,11 @@ untested live flow is unfinished work.
     the live-browser harness, so a Reset demo tap confirmed that way
     did nothing at all. Send shows the draft in the sheet (multi-line,
     pre-wrapped) with Send / Cancel; Reset asks "Reset the demo to
-    the seeded sample data?" with Reset demo / Cancel; Discard asks
-    "Discard?" with Discard / Cancel. Confirm acts, Cancel keeps
-    everything. Regression section 27 + DOM smoke (each sheet
-    end-to-end: Cancel keeps, Confirm acts) + live probe.
+    the seeded sample data?" with Reset demo / Cancel; Discard names
+    what is discarded in plain words (item 50) with Discard / Cancel.
+    Confirm acts, Cancel keeps everything. Regression section 27 +
+    DOM smoke (each sheet end-to-end: Cancel keeps, Confirm acts) +
+    live probe.
 48. Timeline same-minute order (Dec 5 UAT leftover): activity stamps
     are minute-precision, so a log and its deletion in one minute tie
     on the stamp. The Timeline's ascending sort now carries a
@@ -355,6 +356,22 @@ untested live flow is unfinished work.
 49. Confirm-sheet messages keep their line breaks: #confirm-msg uses
     pre-wrap, so the multi-line client-update draft renders as written
     instead of collapsing to one blob. Live probe.
+50. Final polish (Dec 5 UAT of 7dec1ef): (a) "Review each" in the
+    rule-change centre opens a per-item reviewer in the centre — one
+    affected deadline at a time with old → new date, Accept new date /
+    Keep old date, advancing until none remain, then the change
+    resolves; it no longer jumps to the Why panel, which has no
+    accept/reject, so every tap re-opened the same first item and
+    nothing was ever decided. Accept and Keep are both lawyer-only,
+    like Accept all; the Why panel stays reachable from the reviewer
+    for inspection, and returning re-opens the reviewer at the same
+    item. (b) Confirming an unchanged trigger date writes no "Trigger
+    date moved" line. (c) Discard sheet names what is discarded:
+    "Discard this review? The {n} proposed dates will not be
+    applied." (d) Send sheet reads "Send this update to the client?
+    Lawyer approval required." EN + FR. Regression section 28 + DOM
+    smoke (reviewer accept / keep / accept-all end-to-end, Why link
+    round-trip) + live probe.
 
 ## UAT checklist (live browser, as a user — Dec 5, 2026)
 

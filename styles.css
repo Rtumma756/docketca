@@ -97,6 +97,9 @@ label small { display: block; font-weight: 400; margin-top: 4px; }
 .view-head { display: flex; align-items: center; gap: 12px; margin: 10px 0 12px; flex-wrap: wrap; }
 .view-head h1 { flex: 1; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); margin-bottom: 12px; }
+.rc-review-box { border: 1px solid var(--blue); border-radius: var(--radius); padding: 14px; margin: 8px 0; background: #f5f9ff; }
+.rc-review-head { font-weight: 700; margin-bottom: 6px; }
+.rc-review-dates { font-size: 1.15em; margin-bottom: 6px; }
 .row-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
 
 /* Filter chips */

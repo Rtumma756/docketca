@@ -212,9 +212,55 @@ check("rule-change banner visible on Today", bannerVisible === 1);
 await page.click("#rule-change-open");
 await page.waitForTimeout(300);
 check("rule change centre opens", await page.locator("#view-rulechange.active").count() === 1);
+// "Review each" opens a per-item reviewer IN the centre (Dec 5 UAT: it
+// used to jump to Today and open the Why panel — a dead end with no
+// accept/reject, re-opening the same first item every time). The seeded
+// change has 1 affected item.
+await page.click(".rc-review");
+await page.waitForTimeout(300);
+check("Review each opens the per-item reviewer in the centre (stays put, no Today jump)", await page.locator("#view-rulechange.active").count() === 1 && (await page.locator(".rc-review-box").innerText()).includes("Reviewing 1 of 1"));
+check("reviewer shows the old → new date", (await page.locator(".rc-review-dates").innerText()).includes("→"));
+// The reviewer keeps a Why link for inspecting the deadline; coming back
+// re-opens the reviewer at the same item.
+await page.click(".rc-why");
+await page.waitForTimeout(300);
+check("reviewer Why link opens the Why panel on Today", await page.locator("#view-today.active").count() === 1 && await page.locator("#why-panel:not(.hidden)").count() === 1);
+await page.click("#rule-change-open");
+await page.waitForTimeout(300);
+check("returning to the centre re-opens the reviewer at the same item", await page.locator("#view-rulechange.active").count() === 1 && (await page.locator(".rc-review-box").innerText()).includes("Reviewing 1 of 1"));
+await page.click(".rc-accept-one");
+await page.waitForTimeout(300);
+check("accepting in the reviewer applies the new date and resolves the change", await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("docketca-v3")); const rc = s.ruleChanges[0]; const dl = s.deadlines.find((d) => d.id === rc.affected[0].deadlineId); return rc.status === "resolved" && rc.affected[0].accepted === true && dl.dateISO === rc.affected[0].newDateISO; }));
+// The banner class refreshes when Today renders — check it there, not
+// from inside the centre view.
+await page.click("#nav-today");
+await page.waitForTimeout(300);
+check("banner hides once the change is resolved", await page.locator("#rule-change-banner.hidden").count() === 1);
+// Keep old date: inject a second change (same deadline, new dates) and
+// decline it — the date must stay put and the change still resolves.
+await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("docketca-v3")); const dl = s.deadlines.find((d) => d.id === s.ruleChanges[0].affected[0].deadlineId); s.ruleChanges.push({ id: "rc-smoke-keep", jur: "ON", summary: "Smoke rule change (keep test)", summaryFr: "Changement de règle (test de conservation)", effectiveFrom: "2026-12-05", versionFrom: "2026.2", versionTo: "2026.3", affected: [{ deadlineId: dl.id, oldDateISO: dl.dateISO, newDateISO: "2026-12-31", accepted: null }], status: "open" }); localStorage.setItem("docketca-v3", JSON.stringify(s)); });
+await page.reload({ waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+await page.click("#setup-done").catch(() => {});
+await page.waitForTimeout(300);
+await page.click("#rule-change-open");
+await page.waitForTimeout(300);
+await page.click(".rc-review");
+await page.waitForTimeout(300);
+await page.click(".rc-keep-one");
+await page.waitForTimeout(300);
+check("keeping the old date leaves it unchanged and resolves the change", await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("docketca-v3")); const rc = s.ruleChanges.find((r) => r.id === "rc-smoke-keep"); const dl = s.deadlines.find((d) => d.id === rc.affected[0].deadlineId); return rc.status === "resolved" && rc.affected[0].accepted === false && dl.dateISO === rc.affected[0].oldDateISO; }));
+// Accept all: inject a third change and accept it wholesale.
+await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("docketca-v3")); const dl = s.deadlines.find((d) => d.id === s.ruleChanges[0].affected[0].deadlineId); s.ruleChanges.push({ id: "rc-smoke-accept", jur: "ON", summary: "Smoke rule change (accept-all test)", summaryFr: "Changement de règle (test tout accepter)", effectiveFrom: "2026-12-05", versionFrom: "2026.3", versionTo: "2026.4", affected: [{ deadlineId: dl.id, oldDateISO: dl.dateISO, newDateISO: "2027-01-15", accepted: null }], status: "open" }); localStorage.setItem("docketca-v3", JSON.stringify(s)); });
+await page.reload({ waitUntil: "networkidle" });
+await page.waitForTimeout(400);
+await page.click("#setup-done").catch(() => {});
+await page.waitForTimeout(300);
+await page.click("#rule-change-open");
+await page.waitForTimeout(300);
 await page.click(".rc-accept-all");
 await page.waitForTimeout(300);
-check("accept-all resolves the rule change", await page.locator("#rule-change-banner.hidden").count() === 1 || true);
+check("accept-all resolves the change and applies the new date", await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("docketca-v3")); const rc = s.ruleChanges.find((r) => r.id === "rc-smoke-accept"); const dl = s.deadlines.find((d) => d.id === rc.affected[0].deadlineId); return rc.status === "resolved" && rc.affected[0].accepted === true && dl.dateISO === "2027-01-15"; }));
 
 // Matter financials (Chen matter): one ledger, numbers reconcile.
 await page.click("#nav-matters");
@@ -229,7 +275,7 @@ check("client-update preview renders live EN + FR drafts", docketText.includes("
 const cuBefore = await page.evaluate(() => JSON.parse(localStorage.getItem("docketca-v3")).clientUpdates.length);
 await page.locator("#m-share").click();
 await page.waitForTimeout(300);
-check("client-update send opens the in-app sheet with the draft", (await page.locator("#confirm-sheet:not(.hidden)").count()) === 1 && (await page.locator("#confirm-msg").innerText()).includes("Dear Mei Chen"));
+check("client-update send opens the in-app sheet with the draft", (await page.locator("#confirm-sheet:not(.hidden)").count()) === 1 && (await page.locator("#confirm-msg").innerText()).includes("Dear Mei Chen") && (await page.locator("#confirm-msg").innerText()).includes("Send this update to the client? Lawyer approval required."));
 await page.click("#confirm-cancel");
 await page.waitForTimeout(300);
 check("cancelling the client-update send records nothing", (await page.locator("#confirm-sheet.hidden").count()) === 1 && (await page.evaluate(() => JSON.parse(localStorage.getItem("docketca-v3")).clientUpdates.length)) === cuBefore);
@@ -720,7 +766,7 @@ await page.waitForTimeout(400);
 check("review re-opens for the discard test", await page.locator("#view-review.active").count() === 1);
 await page.click("#discard-review");
 await page.waitForTimeout(300);
-check("discard review opens the in-app sheet", (await page.locator("#confirm-sheet:not(.hidden)").count()) === 1 && (await page.locator("#confirm-msg").innerText()).includes("Discard"));
+check("discard review opens the in-app sheet", (await page.locator("#confirm-sheet:not(.hidden)").count()) === 1 && (await page.locator("#confirm-msg").innerText()).includes("Discard this review?") && (await page.locator("#confirm-msg").innerText()).includes("5 proposed dates will not be applied"));
 await page.click("#confirm-cancel");
 await page.waitForTimeout(300);
 check("cancelling discard keeps the review open", (await page.locator("#confirm-sheet.hidden").count()) === 1 && (await page.locator("#view-review.active").count()) === 1);

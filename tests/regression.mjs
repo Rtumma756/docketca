@@ -563,7 +563,7 @@ for (const jur of ["BC", "AB", "FC"]) {
   check("no native confirm() call remains (send/reset/discard)", !appSrc.includes("confirm(L(") && !appSrc.includes("confirm(`") && !finSrc.includes("confirm(L("), "comments may still mention confirm()");
   check("client-update send uses the in-app sheet", appSrc.includes("await confirmInApp(`${L(\"clientUpdate\")"));
   check("reset demo uses the in-app sheet", appSrc.includes('await confirmInApp(L("resetConfirm"), L("resetDemo"))'));
-  check("discard review uses the in-app sheet", appSrc.includes('await confirmInApp(L("discard") + "?", L("discard"))'));
+  check("discard review uses the in-app sheet", appSrc.includes('await confirmInApp(L("discardReviewBody")'));
   check("exactly three in-app confirms in app.js (send, reset, discard)", (appSrc.split("await confirmInApp(").length - 1) === 3);
   // 2. Suggested hours, rounded at the source: Chromium's accessibility
   // tree exposes a number input's value as a 32-bit float, so the input
@@ -590,6 +590,50 @@ for (const jur of ["BC", "AB", "FC"]) {
     { at: "2026-12-05 20:29", what: "Logged time", _seq: -1 },
   ].sort((a, b) => String(a.at).localeCompare(String(b.at)) || (a._seq - b._seq));
   check("tied-minute timeline orders the log line before its deletion", tied[0].what === "Logged time" && tied[1].what === "Deleted time entry");
+}
+// ---- 28. Final polish: per-item rule-change review, no-op cascade log, plain-words sheet wordings (Dec 5 UAT of 7dec1ef) ----
+{
+  const appSrc = fs.readFileSync(new URL("../app.js", import.meta.url), "utf-8");
+  // 1. "Review each" opens a per-item reviewer IN the centre. It used to
+  // jump to Today and open the Why panel for the first pending deadline —
+  // a dead end: the Why panel has no accept/reject for a rule change, so
+  // every tap re-opened the same first item and nothing was ever decided.
+  check("Review each no longer routes to the Why panel", !appSrc.includes('if (a) { const dl = deadline(a.deadlineId); if (dl) selectDeadline(dl.id); showView("today"); }'));
+  check("Review each opens the per-item reviewer", appSrc.includes("rcReview = { rcId: rc.id, pos: 0 }"));
+  check("reviewer has Accept new date / Keep old date / Back to list", appSrc.includes("rc-accept-one") && appSrc.includes("rc-keep-one") && appSrc.includes("rc-back") && appSrc.includes('L("rcAcceptNew")') && appSrc.includes('L("rcKeepOld")') && appSrc.includes('L("rcBackToList")'));
+  check("reviewer shows its position (Reviewing i of n)", appSrc.includes('L("rcReviewing")'));
+  check("reviewer advances to the next pending item at the same position", appSrc.includes("rcReview.pos = Math.min(rcReview.pos, left.length - 1)"));
+  check("reviewer resolves the change when nothing is pending", appSrc.includes('rc.status = "resolved"; rcReview = null; toast(L("rcAllReviewed")'));
+  // The resolve must be persisted: saving before the status assignment
+  // used to leave status "open" in storage with every item decided
+  // (the change then counted as open forever in Reports).
+  const decideBody = appSrc.slice(appSrc.indexOf("const decideOne"), appSrc.indexOf('card.querySelector(".rc-accept-one")'));
+  check("reviewer saves after resolving, not before", decideBody.indexOf('rc.status = "resolved"') !== -1 && decideBody.indexOf('rc.status = "resolved"') < decideBody.indexOf("save()"));
+  check("reviewer decisions are lawyer-only, like Accept all", appSrc.includes('blockIfLawyerOnly("acceptRuleChange", `rule change ${rc.id}'));
+  check("clerk cannot decide a rule change (permission matrix)", canDo("Law Clerk", "acceptRuleChange") === false && canDo("Lawyer", "acceptRuleChange") === true && LAWYER_ONLY_ACTIONS.includes("acceptRuleChange"));
+  check("reviewer keeps a Why link for inspecting the deadline", appSrc.includes('class="link-btn rc-why"') && appSrc.includes('L("whyDate")'));
+  check("reviewed change shows an all-reviewed note instead of dead buttons", appSrc.includes('L("rcAllReviewed")'));
+  check("rcReviewing reads 'Reviewing {i} of {n}' in EN", STRINGS.en.rcReviewing === "Reviewing {i} of {n}");
+  check("rcReviewing is translated in FR", STRINGS.fr.rcReviewing === "Révision {i} sur {n}");
+  // 2. Cascade preview no-op: confirming an unchanged trigger must not
+  // log "Trigger date moved → <the same date>; 0 deadlines recalculated".
+  check("cascade confirm logs the move only when the trigger changed", appSrc.includes("if (pendingCascade.newTriggerDate !== prevTrigger) log("));
+  const s = buildSeed();
+  const chen = s.matters.find((m) => m.name.includes("Chen"));
+  const trig = { date: chen.triggerDate, time: chen.triggerTime, event: chen.triggerEvent };
+  check("cascadeRows with an unchanged trigger returns no rows", cascadeRows(s.deadlines, chen.id, trig, trig, "ON", "en").rows.length === 0);
+  const moved = cascadeRows(s.deadlines, chen.id, trig, { date: iso(addCalDays(parseISO(chen.triggerDate), 7)), time: chen.triggerTime, event: chen.triggerEvent }, "ON", "en");
+  check("cascadeRows with a moved trigger still finds the moves", moved.rows.length > 0 && moved.rows.every((r) => r.oldDateISO !== r.newDateISO));
+  // 3. Discard sheet names what is discarded, in plain words.
+  check("discard body names the proposed dates", STRINGS.en.discardReviewBody === "Discard this review? The {n} proposed dates will not be applied.");
+  check("discard body is translated in FR", STRINGS.fr.discardReviewBody === "Abandonner cette révision ? Les {n} dates proposées ne seront pas appliquées.");
+  check("discard body fills in the proposal count", STRINGS.en.discardReviewBody.replace("{n}", 5) === "Discard this review? The 5 proposed dates will not be applied.");
+  check("discard call passes the count to the body", appSrc.includes('L("discardReviewBody").replace("{n}", S.orders[0].proposed.length)'));
+  // 4. Send sheet ends in plain words, not "Lawyer approval required: Send?".
+  check("send tail reads as a plain question", STRINGS.en.sendConfirmTail === "Send this update to the client? Lawyer approval required.");
+  check("send tail is translated in FR", STRINGS.fr.sendConfirmTail === "Envoyer cette mise à jour au client ? L'approbation d'un avocat est requise.");
+  check("send sheet uses the new tail", appSrc.includes('L("sendConfirmTail")'));
+  check("send sheet no longer ends with 'Lawyer approval required: Send?'", !appSrc.includes('${L("approveRequired")}: ${L("send")}?'));
 }
 // ---- 18. Syntax: all JS files parse ----
 for (const f of ["rules.js", "i18n.js", "seed.js", "finance.js", "app.js", "fin.js", "permissions.js"]) {
