@@ -19,6 +19,12 @@ export function visibleDeadlines() {
   // all matters" applies it (Dec 5 UAT: the Reports saved-view names
   // were dead text). There was no matching filter before this.
   if (state.todayFilter === "overdue") list = list.filter((d) => statusOf(d) === "Overdue");
+  // "Overdue & at risk" is a combined filter — the Reports "Overdue &
+  // near-miss" card promises both sets (Dec 6 UAT of 7b76c2f: it landed
+  // overdue-only, so the at-risk items never appeared). The saved view
+  // "Overdue — all matters" stays overdue-only; it uses the plain
+  // "overdue" filter above.
+  if (state.todayFilter === "overdue-risk") list = list.filter((d) => { const s = statusOf(d); return s === "Overdue" || s === "At risk"; });
   if (state.matterFilter) list = list.filter((d) => d.matterId === state.matterFilter);
   return list;
 }

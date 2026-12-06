@@ -45,7 +45,10 @@ reset-sheet checks) brings the counts to regression 402/402, DOM smoke
 counts to regression 414/414, DOM smoke 231/231, 390px sweep 32/32.
 The Dec 5 overdue-card-filter nit (regression §33 +2, smoke overdue-card
 check strengthened to assert the Overdue chip) brings the counts to
-regression 416/416, DOM smoke 231/231, 390px sweep 32/32.
+regression 416/416, DOM smoke 231/231, 390px sweep 32/32. The Dec 6
+Reports-cards-land-with-the-right-filter round (regression §34 +6,
+smoke +1 with row-count comparisons proving both landings) brings the
+counts to regression 422/422, DOM smoke 232/232, 390px sweep 32/32.
 
 ## Standing rules (user-set)
 
@@ -506,9 +509,12 @@ regression 416/416, DOM smoke 231/231, 390px sweep 32/32.
     when clicked — renderReports built all five cards as plain divs
     with no handler at all, so the centre was reachable only via the
     ⌘K search result. Every card that names a destination now
-    navigates: Overdue & near-miss → Today, Rule-change impact → Rule
-    change centre, Workload → Today (click + keyboard Enter/Space,
-    role="button", pointer cursor + hover border). The saved-view
+    navigates: Overdue & near-miss → Today with the combined Overdue
+    & at risk filter (see item 57), Rule-change impact → Rule
+    change centre, Workload → Today with Everyone (see item 57: it
+    clears any active filter — it used to inherit one) (click +
+    keyboard Enter/Space, role="button", pointer cursor + hover
+    border). The saved-view
     names are buttons that apply their filter and navigate to Today
     ("My critical dates" → Critical filter; "Overdue — all matters"
     → Overdue filter, which needed a new Today filter branch and an
@@ -523,14 +529,35 @@ regression 416/416, DOM smoke 231/231, 390px sweep 32/32.
     a9585ca): the card navigated to Today but left "Everyone" active —
     its handler only called showView("today"), while the saved view
     "Overdue — all matters" applies the filter first via applySavedView.
-    The card now carries data-filter="overdue" and the shared card
+    The card then carried data-filter="overdue" and the shared card
     handler applies a card's filter through applySavedView (sets the
     filter, clears the matter filter, syncs the Today chips, navigates),
-    so it lands exactly like the saved view: Overdue chip active, only
-    the 3 overdue items shown. The Workload card carries no filter and
-    still lands on Today with Everyone. Regression section 33 + DOM
+    so it landed exactly like the saved view: Overdue chip active, only
+    the 3 overdue items shown. That landing was itself wrong — the card
+    promises the at-risk items too (corrected Dec 6, see item 57). The
+    Workload card carried no filter then and landed on Today with
+    Everyone from a fresh load — but it inherited any active filter
+    (also corrected Dec 6, see item 57). Regression section 33 + DOM
     smoke (overdue-card check now asserts the Overdue chip active) +
     live probe.
+57. Reports cards land with the right filter (Dec 6 UAT of 7b76c2f):
+    two nits from the UAT of the overdue-card-filter round. (1) The
+    Workload card carried no filter, so it inherited whatever filter
+    was active — after the Overdue filter was on, it landed on Today
+    with the Overdue chip still active and only the 3 overdue items
+    shown. It now carries data-filter="everyone", so applySavedView
+    clears any active filter and it always lands on the full Today
+    view, exactly like a fresh load. (2) The "Overdue & near-miss"
+    card reads "3 Overdue · 2 At risk" but landed overdue-only, so
+    the at-risk items never appeared. It now carries
+    data-filter="overdue-risk": a combined Today filter (overdue OR
+    at risk) in visibleDeadlines, with a matching "Overdue & at risk"
+    chip in the Today filter group, so the chip state reflects the
+    landing. The saved view "Overdue — all matters" stays
+    overdue-only (its seed filter is still "overdue"). Regression
+    section 34 + DOM smoke (row-count comparisons prove the combined
+    landing shows more rows than overdue-only and the Workload
+    landing shows the full list) + live probe.
 
 ## UAT checklist (live browser, as a user — Dec 5, 2026)
 

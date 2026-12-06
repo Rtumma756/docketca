@@ -118,7 +118,10 @@ check("index.html served contains the Why dialog", home.text.includes('id="why-d
 // navigate there. The saved-view names apply their filter instead.
 check("views.js served wires the report cards to their destinations", viewsJs.includes('data-goto="rulechange"') && viewsJs.includes('showView(card.dataset.goto)') && viewsJs.includes('class="link-btn saved-view-btn"'));
 check("views.js served applies saved views as Today filters", viewsJs.includes("function applySavedView(filter)") && viewsJs.includes('showView("today");'));
-check("views.js served lands the overdue card on Today with the Overdue filter", viewsJs.includes('data-goto="today" data-filter="overdue"') && viewsJs.includes("if (card.dataset.filter) applySavedView(card.dataset.filter);"));
+check("views.js served lands the overdue card on Today with the combined Overdue & at risk filter", viewsJs.includes('data-goto="today" data-filter="overdue-risk"') && viewsJs.includes("if (card.dataset.filter) applySavedView(card.dataset.filter);"));
+check("views.js served lands the workload card on Today with Everyone (clears any filter)", viewsJs.includes('data-goto="today" data-filter="everyone"'));
+check("today.js served supports the combined overdue-risk filter", todayJs.includes('state.todayFilter === "overdue-risk"'));
+check("index.html served has the Overdue & at risk filter chip", home.text.includes('data-filter="overdue-risk"'));
 check("today.js served supports the overdue filter for the saved view", todayJs.includes('state.todayFilter === "overdue"'));
 check("index.html served has the Overdue filter chip", home.text.includes('data-filter="overdue"'));
 check("core.js served translates the Overdue chip", coreJs.includes('overdue: "overdue"'));

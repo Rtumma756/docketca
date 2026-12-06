@@ -825,7 +825,7 @@ for (const jur of ["BC", "AB", "FC"]) {
   const cssSrc = fs.readFileSync(new URL("../styles.css", import.meta.url), "utf-8");
   check("rule-impact card carries a destination (rulechange)", viewsSrc.includes('data-goto="rulechange"') && viewsSrc.includes('L("ruleImpact")'));
   check("overdue and workload cards carry a destination (today)", (viewsSrc.match(/data-goto="today"/g) || []).length === 2);
-  check("overdue card carries its filter (lands on Today with Overdue on)", viewsSrc.includes('data-goto="today" data-filter="overdue"'));
+  check("overdue card carries its filter (lands on Today with the combined Overdue & at risk filter)", viewsSrc.includes('data-goto="today" data-filter="overdue-risk"'));
   check("report-card handler applies a card filter via applySavedView", viewsSrc.includes("if (card.dataset.filter) applySavedView(card.dataset.filter);"));
   check("report cards wire click + keyboard to showView", viewsSrc.includes('card.addEventListener("click", go)') && viewsSrc.includes('showView(card.dataset.goto)') && viewsSrc.includes('if (e.key === "Enter" || e.key === " ")'));
   check("report cards are buttons for assistive tech", viewsSrc.includes('role="button" tabindex="0"'));
@@ -837,6 +837,32 @@ for (const jur of ["BC", "AB", "FC"]) {
   check("Today filter group has an Overdue chip", htmlSrc.includes('data-filter="overdue"'));
   check("applyLang translates the Overdue chip", coreSrc.includes('overdue: "overdue"'));
   check("clickable report cards carry a pointer + hover affordance", cssSrc.includes(".report-card[data-goto] { cursor: pointer; }") && cssSrc.includes(".report-card[data-goto]:hover"));
+}
+// ---- 34. Reports cards land with the right filter (Dec 6 UAT of 7b76c2f) ----
+// Two nits from the UAT of the overdue-card-filter round:
+// 1. The Workload card carried no filter, so it inherited whatever
+// filter was active: after the Overdue filter was on, it landed on
+// Today with the Overdue chip still active and only the 3 overdue
+// items shown. From a fresh load it landed with Everyone (correct).
+// It now carries data-filter="everyone", so applySavedView clears any
+// active filter and it always lands on the full Today view.
+// 2. The "Overdue & near-miss" card reads "3 Overdue · 2 At risk"
+// but landed overdue-only — the 2 at-risk items never appeared. It
+// now lands with a combined "overdue-risk" filter (overdue OR at
+// risk), with a matching chip in the Today filter group so the chip
+// state reflects the landing. The saved view "Overdue — all matters"
+// stays overdue-only (its seed filter is still "overdue").
+{
+  const viewsSrc = appSrcFor("views.js");
+  const todaySrc = appSrcFor("today.js");
+  const seedSrc = appSrcFor("seed.js");
+  const htmlSrc = fs.readFileSync(new URL("../index.html", import.meta.url), "utf-8");
+  check("workload card carries data-filter=everyone (clears any active filter)", viewsSrc.includes('data-goto="today" data-filter="everyone"'));
+  check("overdue & near-miss card carries the combined filter", viewsSrc.includes('data-goto="today" data-filter="overdue-risk"'));
+  check("Today supports the combined overdue-risk filter (overdue OR at risk)", todaySrc.includes('if (state.todayFilter === "overdue-risk") list = list.filter((d) => { const s = statusOf(d); return s === "Overdue" || s === "At risk"; });'));
+  check("Today filter group has an Overdue & at risk chip", htmlSrc.includes('data-filter="overdue-risk"'));
+  check("saved view 'Overdue — all matters' stays overdue-only", seedSrc.includes('{ id: "sv-2", name: "Overdue — all matters", filter: "overdue" }'));
+  check("plain overdue filter still exists for the saved view", todaySrc.includes('if (state.todayFilter === "overdue") list = list.filter((d) => statusOf(d) === "Overdue");'));
 }
 // ---- 18. Syntax: all JS files parse ----
 for (const f of ["rules.js", "i18n.js", "seed.js", "finance.js", "state.js", "core.js", "today.js", "review.js", "views.js", "app.js", "fin.js", "permissions.js"]) {

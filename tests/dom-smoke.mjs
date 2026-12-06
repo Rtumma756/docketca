@@ -502,14 +502,24 @@ await page.waitForTimeout(300);
 check("Reports rule-impact card navigates to the Rule change centre", await page.locator("#view-rulechange.active").count() === 1);
 await page.click("#nav-reports");
 await page.waitForTimeout(300);
+// The "Overdue & near-miss" card promises both sets — it lands with
+// the combined Overdue & at risk filter (Dec 6 UAT of 7b76c2f: it
+// landed overdue-only). Capture the row count: the Workload landing
+// below must show more rows (the full list), and the overdue-only
+// saved view must show fewer.
 await page.locator('.report-card[data-goto="today"]').first().click();
 await page.waitForTimeout(300);
-check("Reports overdue card navigates to Today with the Overdue filter", await page.locator("#view-today.active").count() === 1 && await page.locator('#today-filters .chip[data-filter="overdue"].active').count() === 1);
+const combinedRows = await page.locator("#today-list .dl-row").count();
+check("Reports overdue card navigates to Today with the Overdue & at risk filter", await page.locator("#view-today.active").count() === 1 && await page.locator('#today-filters .chip[data-filter="overdue-risk"].active').count() === 1);
 await page.click("#nav-reports");
 await page.waitForTimeout(300);
+// The Workload card must clear any active filter: it lands with
+// Everyone active and the full list (Dec 6 UAT: it inherited the
+// Overdue filter and showed only the 3 overdue items).
 await page.locator('.report-card[data-goto="today"]').nth(1).click();
 await page.waitForTimeout(300);
-check("Reports workload card navigates to Today", await page.locator("#view-today.active").count() === 1);
+const workloadRows = await page.locator("#today-list .dl-row").count();
+check("Reports workload card navigates to Today with Everyone (filter cleared)", await page.locator("#view-today.active").count() === 1 && await page.locator('#today-filters .chip[data-filter="everyone"].active').count() === 1 && workloadRows > combinedRows);
 await page.click("#nav-reports");
 await page.waitForTimeout(300);
 await page.locator('.saved-view-btn[data-filter="critical"]').click();
@@ -519,7 +529,12 @@ await page.click("#nav-reports");
 await page.waitForTimeout(300);
 await page.locator('.saved-view-btn[data-filter="overdue"]').click();
 await page.waitForTimeout(300);
+const overdueRows = await page.locator("#today-list .dl-row").count();
 check("saved view 'Overdue — all matters' navigates to Today with the Overdue filter", await page.locator("#view-today.active").count() === 1 && await page.locator('#today-filters .chip[data-filter="overdue"].active').count() === 1);
+// The combined landing shows strictly more rows than the overdue-only
+// saved view — the at-risk items are in the list, not just the overdue
+// ones — and the saved view itself is unchanged (overdue-only).
+check("overdue & near-miss landing shows the at-risk items too (more rows than overdue-only)", combinedRows > overdueRows);
 await page.click("#nav-reports");
 await page.waitForTimeout(300);
 await page.locator(".report-card--static", { hasText: "Court docket monitoring" }).click();
