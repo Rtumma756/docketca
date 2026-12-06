@@ -59,6 +59,29 @@ export function fillProfileSwitcher() {
   sel.value = state.S.currentUserId;
 }
 
+// Setup sheet "Your role" → seeded persona. A role is a job, a persona is
+// a person: Lawyer → A. Tremblay, Paralegal → J. Patel, Law Clerk → P. Nair,
+// Admin → S. Singh. "Solo" is a practice type, not a role — a solo
+// practitioner is a lawyer working alone, so it maps to the Lawyer persona.
+export const SETUP_ROLE_TO_USER = {
+  lawyer: "u-tremblay",
+  paralegal: "u-patel",
+  clerk: "u-nair",
+  admin: "u-singh",
+  solo: "u-tremblay",
+};
+
+export function setupRoleToUserId(role) { return SETUP_ROLE_TO_USER[role] || null; }
+
+// Inverse: a persona's role → the setup option that selects it, so the
+// sheet opens showing the role of the persona already active. A fresh seed
+// opens on Paralegal (J. Patel, the seed default) — not Lawyer — so
+// completing setup untouched keeps the default persona instead of
+// silently switching to the Lawyer.
+export function userRoleToSetupOption(role) {
+  return { Lawyer: "lawyer", Paralegal: "paralegal", "Law Clerk": "clerk", Admin: "admin" }[role] || null;
+}
+
 export const todayISO = () => iso(new Date());
 
 export function daysUntil(dateISO) {

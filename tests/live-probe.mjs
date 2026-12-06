@@ -97,5 +97,10 @@ check("views.js served logs the calendar-drag-undo reversal", viewsJs.includes("
 // Setup role list offers Law Clerk (Dec 5 UAT of ab757b7).
 check("index.html served offers Law Clerk at setup", home.text.includes('<option value="clerk">Law Clerk</option>'));
 check("core.js served translates the Law Clerk setup option", coreJs.includes('clerk: "roleLawClerk"'));
+// Setup role switches the demo persona (Dec 5 follow-up): the select was
+// display-only; now the done handler reads it and the sheet opens
+// preselected to the active persona's role.
+check("core.js served maps setup roles to personas", coreJs.includes("SETUP_ROLE_TO_USER") && coreJs.includes('clerk: "u-nair"') && coreJs.includes('lawyer: "u-tremblay"') && coreJs.includes('solo: "u-tremblay"'));
+check("app.js served applies the setup role on completion", appJs.includes('setupRoleToUserId($("setup-role").value)') && appJs.includes("userRoleToSetupOption(cur.role)"));
 console.log(`\nLive probe (${BASE}): ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

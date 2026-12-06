@@ -707,6 +707,30 @@ for (const jur of ["BC", "AB", "FC"]) {
   check("applyLang translates the Law Clerk setup option", appSrcFor("core.js").includes('clerk: "roleLawClerk"'));
   check("Law Clerk role label exists in both languages", STRINGS.en.roleLawClerk === "Law Clerk" && STRINGS.fr.roleLawClerk === "Auxiliaire juridique");
 }
+// ---- 31. Setup role switches the demo persona (Dec 5 follow-up) ----
+// The setup sheet's "Your role" select was display-only: the done handler
+// never read it, so the choice silently did nothing. Now each role maps to
+// its seeded persona, and the sheet opens preselected to the role of the
+// persona already active — a fresh seed opens on Paralegal (J. Patel, the
+// seed default), so completing setup untouched keeps the default persona
+// instead of silently switching to the Lawyer. Solo is a practice type,
+// not a role: a solo practitioner is a lawyer working alone, so it maps
+// to the Lawyer persona.
+{
+  const coreSrc = appSrcFor("core.js");
+  const appSrc = appSrcFor("app.js");
+  check("setup role maps Lawyer to A. Tremblay", coreSrc.includes('lawyer: "u-tremblay"'));
+  check("setup role maps Paralegal to J. Patel", coreSrc.includes('paralegal: "u-patel"'));
+  check("setup role maps Law Clerk to P. Nair", coreSrc.includes('clerk: "u-nair"'));
+  check("setup role maps Admin to S. Singh", coreSrc.includes('admin: "u-singh"'));
+  check("setup role maps Solo to the Lawyer persona", coreSrc.includes('solo: "u-tremblay"'));
+  check("setupRoleToUserId is exported from core", coreSrc.includes("export function setupRoleToUserId"));
+  check("userRoleToSetupOption is exported from core", coreSrc.includes("export function userRoleToSetupOption"));
+  check("maybeSetup preselects the active persona's role", appSrc.includes("userRoleToSetupOption(cur.role)"));
+  check("setup done handler applies the chosen role", appSrc.includes('setupRoleToUserId($("setup-role").value)'));
+  check("setup done handler only switches to a seeded user", appSrc.includes("state.S.users.some((u) => u.id === roleUserId)"));
+  check("setup persona switch is logged in the audit trail", appSrc.includes("Switched profile to"));
+}
 // ---- 18. Syntax: all JS files parse ----
 for (const f of ["rules.js", "i18n.js", "seed.js", "finance.js", "state.js", "core.js", "today.js", "review.js", "views.js", "app.js", "fin.js", "permissions.js"]) {
   try { execSync(`node --check ${f}`, { cwd: new URL("..", import.meta.url).pathname, stdio: "pipe" }); check(`node --check ${f}`, true); }

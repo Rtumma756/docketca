@@ -4,7 +4,7 @@
 // views.js (and fin.js for the financial views); this file only wires
 // them together. Shared mutable state is the `state` object in state.js.
 import { state, save, KEY } from "./state.js";
-import { $, esc, L, user, matter, deadline, todayISO, log, toast, confirmInApp, applyLang, fillProfileSwitcher } from "./core.js";
+import { $, esc, L, user, matter, deadline, todayISO, log, toast, confirmInApp, applyLang, fillProfileSwitcher, setupRoleToUserId, userRoleToSetupOption } from "./core.js";
 import { buildSeed } from "./seed.js";
 import { renderToday, selectDeadline, fillMatterSelects, openMatterForm, saveMatterForm, closeSnooze } from "./today.js";
 import { buildChartFlow, renderChart, renderReview, confirmChart, confirmReview, renderRuleChange, sampleCSV, runImportDryRun, confirmCascade } from "./review.js";
@@ -112,12 +112,27 @@ export function initCommandBar() {
 export function maybeSetup() {
   if (state.S.setupDone) return;
   $("setup-modal").classList.remove("hidden");
+  // Show the role of the persona already active: a fresh seed opens on
+  // Paralegal (J. Patel, the seed default), so completing setup untouched
+  // keeps the default persona instead of silently switching to the Lawyer.
+  const cur = user(state.S.currentUserId);
+  const curOpt = cur && userRoleToSetupOption(cur.role);
+  if (curOpt) $("setup-role").value = curOpt;
   $("setup-checklist").innerHTML = `<strong>${esc(L("checklist"))}</strong>` +
     [["sample", L("sampleMatter")], ["import", L("importTitle")], ["invite", L("usersRoles")], ["reminders", L("reminders")]]
       .map(([k, label]) => `<label><input type="checkbox" data-k="${k}" ${state.S.checklist[k] ? "checked" : ""}> ${esc(label)}</label>`).join("");
   $("setup-checklist").querySelectorAll("input").forEach((c) => c.addEventListener("change", () => { state.S.checklist[c.dataset.k] = c.checked; save(); }));
   $("setup-done").onclick = () => {
     state.S.lang = $("setup-lang").value;
+    // "Your role" is a real choice, not decoration: switch the demo
+    // persona to the seeded user for the chosen role, and log it like any
+    // other profile switch.
+    const roleUserId = setupRoleToUserId($("setup-role").value);
+    if (roleUserId && state.S.users.some((u) => u.id === roleUserId)) {
+      state.S.currentUserId = roleUserId;
+      const u = user(roleUserId);
+      log(`Switched profile to ${u.name} (${u.role})`);
+    }
     state.S.setupDone = true;
     save();
     $("setup-modal").classList.add("hidden");

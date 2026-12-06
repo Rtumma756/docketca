@@ -48,6 +48,11 @@ check("setup modal visible on first load", await page.locator("#setup-modal:not(
 // P. Nair — Law Clerk, but the list only had Lawyer / Paralegal / Solo /
 // Admin.
 check("setup role list offers Law Clerk", await page.locator("#setup-role option[value='clerk']").count() === 1 && (await page.locator("#setup-role option[value='clerk']").innerText()) === "Law Clerk");
+// Setup role wiring (Dec 5 follow-up): the select used to be display-only
+// — the done handler never read it. The sheet opens preselected to the
+// role of the persona already active: a fresh seed opens on Paralegal
+// (J. Patel, the seed default), not Lawyer.
+check("setup role preselect matches the seed persona (Paralegal — J. Patel)", await page.locator("#setup-role").inputValue() === "paralegal");
 // First load: the welcome sheet is up and the Why panel must NOT be
 // visible behind it — the sheet's right edge used to cover the sticky
 // panel's left 46px (measured 46x361 px at desktop widths, Dec 5 UAT).
@@ -56,6 +61,9 @@ check("Why panel hidden while the welcome sheet is up", await page.locator("#why
 await page.click("#setup-done");
 await page.waitForTimeout(400);
 check("setup modal closes", await page.locator("#setup-modal.hidden").count() === 1);
+// Completing setup untouched keeps the default persona (J. Patel) — the
+// preselected Paralegal maps back to the seed default, not to the Lawyer.
+check("setup left untouched keeps the default persona (J. Patel)", await page.locator("#profile-switcher").inputValue() === "u-patel");
 // Setup lands on Step 1 (Add) by design; go to Today for the list checks.
 await page.evaluate(() => document.querySelector('[data-step="3"]').click());
 await page.waitForTimeout(400);
@@ -877,6 +885,49 @@ check("unchanged-trigger copy is translated in FR", (await page.locator("#cascad
 await page.click("#cascade-cancel");
 await page.click("#lang-toggle"); // back to EN
 await page.waitForTimeout(300);
+
+// Setup role switches the persona (Dec 5 follow-up): fresh contexts, so
+// each scenario starts from the seed with the welcome sheet up.
+async function setupAs(role, label) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const pg = await ctx.newPage();
+  const errs = [];
+  pg.on("pageerror", (e) => errs.push(String(e)));
+  await pg.goto(base + "/", { waitUntil: "networkidle" });
+  await pg.waitForTimeout(600);
+  await pg.selectOption("#setup-role", role);
+  await pg.click("#setup-done");
+  await pg.waitForTimeout(400);
+  return { pg, ctx, errs, label };
+}
+// Law Clerk: completing setup as a clerk activates P. Nair, and the
+// Lawyer-only lock appears on the rule-change Accept actions.
+{
+  const { pg, ctx, errs } = await setupAs("clerk", "clerk");
+  check("setup as Law Clerk activates P. Nair", await pg.locator("#profile-switcher").inputValue() === "u-nair");
+  check("setup as Law Clerk shows the clerk name in the switcher", (await pg.locator("#profile-switcher").innerText()).includes("P. Nair"));
+  check("setup role switch is logged in the audit trail", await pg.evaluate(() => { const s = JSON.parse(localStorage.getItem("docketca-v3")); return s.activity.some((a) => a.what.includes("Switched profile to P. Nair (Law Clerk)")); }));
+  await pg.click("#nav-today");
+  await pg.waitForTimeout(300);
+  await pg.click("#rule-change-open");
+  await pg.waitForTimeout(300);
+  check("Law Clerk sees the Lawyer-only lock on Accept", await pg.locator(".tag.lawyer-only").count() >= 1);
+  check("no page errors in the Law Clerk setup flow", errs.length === 0, errs.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+// Lawyer: completing setup as a lawyer activates A. Tremblay, and the
+// Accept actions carry no lock.
+{
+  const { pg, ctx, errs } = await setupAs("lawyer", "lawyer");
+  check("setup as Lawyer activates A. Tremblay", await pg.locator("#profile-switcher").inputValue() === "u-tremblay");
+  await pg.click("#nav-today");
+  await pg.waitForTimeout(300);
+  await pg.click("#rule-change-open");
+  await pg.waitForTimeout(300);
+  check("Lawyer sees no Lawyer-only lock on Accept", await pg.locator(".tag.lawyer-only").count() === 0);
+  check("no page errors in the Lawyer setup flow", errs.length === 0, errs.slice(0, 2).join(" | "));
+  await ctx.close();
+}
 
 check("no console/page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 check("no native dialogs appeared anywhere (delete uses the in-app sheet)", dialogs.length === 0, dialogs.slice(0, 3).join(" | "));

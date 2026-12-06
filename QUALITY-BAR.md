@@ -430,6 +430,21 @@ counts to regression 359/359, DOM smoke 199/199, 390px sweep 32/32.
     juridique"). Permissions are unchanged — Lawyer-only actions stay
     locked for a Law Clerk. Regression section 30 + DOM smoke (option
     present at setup) + live probe.
+53. Setup role switches the demo persona (Dec 5 follow-up): the welcome
+    sheet's "Your role" select was display-only — the done handler never
+    read it, so the choice silently did nothing. Completing setup now
+    switches the persona to the seeded user for the chosen role: Lawyer
+    → A. Tremblay, Paralegal → J. Patel, Law Clerk → P. Nair, Admin →
+    S. Singh, Solo → A. Tremblay (a solo practitioner is a lawyer
+    working alone). The sheet opens preselected to the role of the
+    persona already active — a fresh seed opens on Paralegal (J. Patel,
+    the seed default) — so completing setup untouched keeps the default
+    persona. The switch is logged in the audit trail like any other
+    profile switch, the header switcher follows it, and the permissions
+    follow it (a Law Clerk sees the "🔒 Lawyer only" lock on Accept
+    actions; a Lawyer does not). Regression section 31 + DOM smoke
+    (preselect, untouched-keeps-default, clerk and lawyer setup flows
+    end-to-end with the lock check) + live probe.
 
 ## UAT checklist (live browser, as a user — Dec 5, 2026)
 
