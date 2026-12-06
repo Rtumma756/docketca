@@ -31,8 +31,13 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 const errors = [];
 page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
 page.on("pageerror", (e) => errors.push(String(e)));
-// Confirm dialogs (deleting a time entry) are accepted by the test.
-page.on("dialog", (d) => d.accept());
+// No native dialogs may appear anywhere in the smoke: Delete used to rely
+// on native confirm(), which the live-browser harness auto-dismisses, so
+// deletes looked dead there. The smoke used to accept them blindly
+// (page.on("dialog", d => d.accept())), which hid the bug. Now any native
+// dialog is recorded and fails the run.
+const dialogs = [];
+page.on("dialog", (d) => { dialogs.push(`${d.type()}: ${d.message()}`); d.dismiss(); });
 
 await page.goto(base + "/", { waitUntil: "networkidle" });
 await page.waitForTimeout(600);
@@ -94,6 +99,9 @@ await page.waitForTimeout(400);
 await page.locator("[data-finview='2']").click();
 await page.waitForTimeout(300);
 await page.locator(".fin-ledger-row:has-text('Today time probe')").locator("[data-tw-del]").click();
+await page.waitForTimeout(400);
+check("delete opens the in-app confirmation sheet (no native dialog)", (await page.locator("#confirm-sheet:not(.hidden)").count()) === 1 && (await page.locator("#confirm-msg").innerText()).includes("Delete this time entry?"));
+await page.click("#confirm-ok");
 await page.waitForTimeout(400);
 check("Today probe entry deleted", (await page.locator(".fin-ledger-row:has-text('Today time probe')").count()) === 0);
 await page.evaluate(() => document.querySelector('[data-step="3"]').click());
@@ -275,6 +283,14 @@ check("wizard step 3 shows the live amount ($300 for the default 1 h × $300/h)"
 await page.fill("#tw-start", "09:00");
 await page.fill("#tw-end", "11:00");
 await page.waitForTimeout(200);
+// Time fields accept real keyboard typing, not just fill(): the UAT
+// browser's fill() returned not_editable on these inputs.
+await page.locator("#tw-start").click();
+await page.keyboard.type("08:30");
+await page.waitForTimeout(200);
+check("time field accepts typed input (keyboard.type sets 08:30)", (await page.locator("#tw-start").inputValue()) === "08:30");
+await page.fill("#tw-start", "09:00");
+await page.waitForTimeout(200);
 check("wizard live amount updates to $600 (2 h × $300/h Research)", (await page.locator("#tw-live").innerText()).includes("$600"));
 await page.click("#tw-next");
 await page.waitForTimeout(200);
@@ -282,6 +298,9 @@ check("wizard review shows the entry (Chen, Research, 2 h, $600, Invoiced)", (aw
 await page.click("#tw-confirm");
 await page.waitForTimeout(400);
 check("wizard closes after confirm", (await page.locator("#time-sheet.hidden").count()) === 1);
+// The matter Timeline shows the new entry right away — it used to stay
+// stale until a reload (only the financials re-rendered).
+check("matter Timeline shows the logged entry without a reload", (await page.locator("#matter-docket").innerText()).includes("Smoke test research"));
 // Audit log stamps local time: the newest entry carries today's LOCAL
 // date (an evening entry in EST must not stamp tomorrow, as UTC did).
 check("audit log stamps local time (today's local date)", await page.evaluate(() => {
@@ -299,7 +318,9 @@ check("logged Billable time is Invoiced, not Unbilled (no UI path leaves it unin
 check("ledger totals reconcile after log", ledgerText.includes("$12,100 + $2,350 = $14,450"));
 check("ledger rows present", (await page.locator(".fin-ledger-row").count()) >= 10);
 check("ledger shows who + billing state", ledgerText.includes("J. Patel") && ledgerText.includes("Unbilled"));
-// Suggested entries: approve one -> lands in the ledger, totals move again.
+// Suggested entries: hours render rounded (0.2), never the float32 long
+// form (0.20000000298023224). Approve one -> lands in the ledger, totals move again.
+check("suggested hours render as 0.2, never the float32 long form", (await page.locator(".sg-hours").first().inputValue()) === "0.2");
 const beforeApprove = await page.locator(".sg-card").count();
 check("suggested entries pending (2)", beforeApprove === 2);
 await page.locator(".sg-approve").first().click();
@@ -452,9 +473,11 @@ await page.click("#tw-next");
 await page.waitForTimeout(200);
 check("fixed-fee step 3 has no status select (arrangement decides)", (await page.locator("#tw-status").count()) === 0 && (await page.locator("#tw-body").innerText()).includes("Fixed-fee arrangement"));
 check("fixed-fee step 3 shows no rate options (arrangement decides, never billed)", (await page.locator("#tw-rate").count()) === 0);
+check("fixed-fee step 3 live line shows Rate: —, no hourly rate", (await page.locator("#tw-live").innerText()).includes("Rate: —") && !(await page.locator("#tw-live").innerText()).includes("/h"));
 await page.click("#tw-next");
 await page.waitForTimeout(200);
 check("fixed-fee review shows Non-billable by arrangement, $0", (await page.locator("#tw-body").innerText()).includes("Non-billable by arrangement") && (await page.locator("#tw-body").innerText()).includes("$0"));
+check("fixed-fee review shows Rate: —, no hourly rate", (await page.locator("#tw-body").innerText()).includes("Rate: —") && !(await page.locator("#tw-body").innerText()).includes("/h"));
 await page.click("#tw-confirm");
 await page.waitForTimeout(400);
 check("fixed-fee entry lands in the ledger as Non-billable by arrangement", (await page.locator("#fin-module").innerText()).includes("Fixed fee test research") && (await page.locator("#fin-module").innerText()).includes("Non-billable by arrangement"));
@@ -569,6 +592,14 @@ await page.waitForTimeout(200);
 // Clean up the probe entry (logged by u-patel, the current profile).
 await page.locator(".fin-ledger-row:has-text('Rate switch research')").locator("[data-tw-del]").click();
 await page.waitForTimeout(400);
+check("delete confirmation sheet appears for the rate probe entry", (await page.locator("#confirm-sheet:not(.hidden)").count()) === 1);
+await page.click("#confirm-cancel");
+await page.waitForTimeout(300);
+check("cancelling delete keeps the entry and closes the sheet", (await page.locator(".fin-ledger-row:has-text('Rate switch research')").count()) === 1 && (await page.locator("#confirm-sheet.hidden").count()) === 1);
+await page.locator(".fin-ledger-row:has-text('Rate switch research')").locator("[data-tw-del]").click();
+await page.waitForTimeout(400);
+await page.click("#confirm-ok");
+await page.waitForTimeout(400);
 check("rate probe entry deleted", (await page.locator(".fin-ledger-row:has-text('Rate switch research')").count()) === 0);
 
 // Edit + delete: the owner edits their own entry, then deletes it.
@@ -590,6 +621,8 @@ await page.click("#tw-confirm");
 await page.waitForTimeout(400);
 check("edited entry shows 1 h in the ledger", (await page.locator(".fin-ledger-row:has-text('Smoke test research')").innerText()).includes("1 h"));
 await page.locator(".fin-ledger-row:has-text('Smoke test research')").locator("[data-tw-del]").click();
+await page.waitForTimeout(400);
+await page.click("#confirm-ok");
 await page.waitForTimeout(400);
 check("deleted entry leaves the ledger", (await page.locator(".fin-ledger-row:has-text('Smoke test research')").count()) === 0);
 
@@ -636,6 +669,7 @@ const overflow = await page.evaluate(() => document.documentElement.scrollWidth 
 check("390px: no horizontal overflow", overflow <= 0, `overflow ${overflow}px`);
 
 check("no console/page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
+check("no native dialogs appeared anywhere (delete uses the in-app sheet)", dialogs.length === 0, dialogs.slice(0, 3).join(" | "));
 await browser.close();
 server.close();
 console.log(`\nDOM smoke: ${pass} passed, ${fail} failed`);

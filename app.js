@@ -94,6 +94,29 @@ function toast(msg) {
   clearTimeout(toast._t);
   toast._t = setTimeout(() => el.classList.add("hidden"), 3200);
 }
+// In-app confirmation dialog (Promise<boolean>). Native confirm() is
+// auto-dismissed by the live-browser harness — a Delete confirmed that
+// way never runs there, so the row just stayed and no toast ever
+// appeared. This sheet is visible and clickable in every browser,
+// including Playwright-driven ones.
+function confirmInApp(message, okLabel) {
+  return new Promise((resolve) => {
+    $("confirm-title").textContent = okLabel || L("twDelete");
+    $("confirm-msg").textContent = message;
+    $("confirm-ok").textContent = okLabel || L("twDelete");
+    $("confirm-cancel").textContent = L("cancel");
+    const sheet = $("confirm-sheet");
+    sheet.classList.remove("hidden");
+    const done = (v) => {
+      sheet.classList.add("hidden");
+      $("confirm-ok").onclick = null;
+      $("confirm-cancel").onclick = null;
+      resolve(v);
+    };
+    $("confirm-ok").onclick = () => done(true);
+    $("confirm-cancel").onclick = () => done(false);
+  });
+}
 function showUndo(text, undoFn) {
   const bar = $("undo-bar");
   $("undo-text").textContent = text;
@@ -1511,4 +1534,4 @@ document.addEventListener("DOMContentLoaded", init);
 if (document.readyState !== "loading") init();
 
 // Shared with fin.js (circular import — runtime use only).
-export { $, esc, L, save, log, toast, user, matter, renderReports, renderMatterDocket, showView, S, currentMatterId, currentRole, blockIfLawyerOnly, denyWithLawyerBlock, lawyerOnlyTag };
+export { $, esc, L, save, log, toast, confirmInApp, user, matter, renderReports, renderMatterDocket, showView, S, currentMatterId, currentRole, blockIfLawyerOnly, denyWithLawyerBlock, lawyerOnlyTag };

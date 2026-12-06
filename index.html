@@ -340,6 +340,18 @@
   <div id="tw-body"></div>
 </div>
 
+<!-- In-app confirmation (replaces native confirm() — native dialogs are
+     auto-dismissed in the live-browser harness, so a Delete confirmed
+     that way never ran there and the row just stayed) -->
+<div id="confirm-sheet" class="sheet hidden" role="dialog" aria-label="Confirm">
+  <h2 id="confirm-title">Confirm</h2>
+  <p id="confirm-msg"></p>
+  <div class="row-actions">
+    <button class="primary-btn" id="confirm-ok">Delete</button>
+    <button class="ghost-btn" id="confirm-cancel">Cancel</button>
+  </div>
+</div>
+
 <!-- Command bar -->
 <div id="cmdk" class="cmdk hidden" role="dialog" aria-label="Command bar">
   <input type="text" id="cmdk-input" placeholder="Search matters, deadlines, actions…" aria-label="Search">

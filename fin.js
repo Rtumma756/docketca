@@ -3,9 +3,9 @@
 // passed it. This module imports shared helpers/state from app.js (circular
 // import, resolved at runtime — neither module reads the other's bindings
 // during evaluation).
-import { $, esc, L, save, log, toast, user, matter, renderReports, renderMatterDocket, showView, S, currentMatterId, blockIfLawyerOnly, denyWithLawyerBlock, currentRole, lawyerOnlyTag } from "./app.js";
+import { $, esc, L, save, log, toast, confirmInApp, user, matter, renderReports, renderMatterDocket, showView, S, currentMatterId, blockIfLawyerOnly, denyWithLawyerBlock, currentRole, lawyerOnlyTag } from "./app.js";
 import { iso, addCalDays } from "./rules.js";
-import { RATES, CATEGORIES, SHORT_LABELS, summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway, retainerSummary, summarizeBI, entryBilling, fmtCAD, fmtHours, entryDollars, entryRate, entryRateSource, isPossibleDuplicate, buildTimeEntry, findOverlap, ledgerEntries } from "./finance.js";
+import { RATES, CATEGORIES, SHORT_LABELS, summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway, retainerSummary, summarizeBI, entryBilling, fmtCAD, fmtHours, round2h, entryDollars, entryRate, entryRateSource, isPossibleDuplicate, buildTimeEntry, findOverlap, ledgerEntries } from "./finance.js";
 import { canEditEntry } from "./permissions.js";
 
 // ---------- MATTER FINANCIALS (benchmark: "Matter financial intelligence") ----------
@@ -37,6 +37,15 @@ function renderMatterDetail() {
   $("matter-detail").innerHTML = `<div id="fin-module"></div><div id="matter-docket"></div>`;
   renderFinancials(m);
   renderMatterDocket(m);
+}
+
+// Re-render the whole matter detail (financials + docket/Timeline)
+// after a ledger change: the Timeline reads S.activity, and log() lines
+// only show there when renderMatterDocket re-runs — renderFinancials
+// alone leaves the Timeline stale until a reload.
+function rerenderMatterAfterChange(m) {
+  if (currentMatterId) renderMatterDetail();
+  else renderFinancials(m);
 }
 
 // ---- shared financials helpers ----
@@ -165,7 +174,15 @@ function twRefreshLive() {
   const ov = twOverlap();
   if (!built.ok) { live.innerHTML = `<p class="hint">${esc(L(built.error))}</p>`; return; }
   const e = built.entry;
-  live.innerHTML = `<p><strong>${esc(L("twDuration"))}: ${fmtHours(e.hours)} · ${esc(L("twRate"))}: ${fmtCAD(entryRate(e))}/h (${esc(L(twRateSourceKey(entryRateSource(e))))}) · ${esc(L("twAmount"))}: ${fmtCAD(entryDollars(e))}</strong> (${esc(entryBilling(e))}${e.byArrangement ? ` · ${esc(L("twByArrangement"))}` : ""})</p>${ov ? `<div class="fin-alert amber">⚠ ${esc(L("twOverlapWarn"))}</div>` : ""}`;
+  live.innerHTML = `<p><strong>${esc(L("twDuration"))}: ${fmtHours(e.hours)} · ${twRateText(e)} · ${esc(L("twAmount"))}: ${fmtCAD(entryDollars(e))}</strong> (${esc(entryBilling(e))}${e.byArrangement ? ` · ${esc(L("twByArrangement"))}` : ""})</p>${ov ? `<div class="fin-alert amber">⚠ ${esc(L("twOverlapWarn"))}</div>` : ""}`;
+}
+// Fixed-fee / Contingency entries record no rate (buildTimeEntry leaves
+// rate null) — but entryRate() falls back to the activity rate, so the
+// summaries used to print "Rate: $300/h (Activity rate)" next to a $0
+// amount. By-arrangement entries show no rate at all.
+function twRateText(e) {
+  if (e.byArrangement) return `${esc(L("twRate"))}: —`;
+  return `${esc(L("twRate"))}: ${fmtCAD(entryRate(e))}/h (${esc(L(twRateSourceKey(entryRateSource(e))))})`;
 }
 function twCollectStep() {
   if (!tw) return;
@@ -258,7 +275,7 @@ function renderTimeStep() {
         <p><strong>${esc(m?.name || "")}</strong> · ${esc(m?.number || "")}</p>
         <p>${esc(tw.category || "")} — ${esc(tw.item)}</p>
         <p>${esc(tw.date)}${tw.mode === "range" ? ` · ${esc(tw.start)} – ${esc(tw.end)}` : ""}</p>
-        ${built.ok ? `<p>${esc(L("twDuration"))}: ${fmtHours(built.entry.hours)} · ${esc(L("twRate"))}: ${fmtCAD(entryRate(built.entry))}/h (${esc(L(twRateSourceKey(entryRateSource(built.entry))))}) · ${esc(L("twAmount"))}: <strong>${fmtCAD(entryDollars(built.entry))}</strong></p>
+        ${built.ok ? `<p>${esc(L("twDuration"))}: ${fmtHours(built.entry.hours)} · ${twRateText(built.entry)} · ${esc(L("twAmount"))}: <strong>${fmtCAD(entryDollars(built.entry))}</strong></p>
         <p>${esc(L("twBilling"))}: ${esc(entryBilling(built.entry))}${built.entry.byArrangement ? ` · ${esc(L("twByArrangement"))} (${esc(built.entry.byArrangement)})` : ""}</p>` : `<p class="hint">${esc(L(built.error))}</p>`}
       </div>
       ${ov ? `<div class="fin-alert amber">⚠ ${esc(L("twOverlapWarn"))}</div>` : ""}`;
@@ -329,13 +346,11 @@ function twConfirm() {
   $("time-sheet").classList.add("hidden");
   // Opened from Today: go back to Today (re-rendered, so the today's
   // totals show the new entry). Otherwise the existing behaviour —
-  // the open matter's financials, ledger view.
+  // the open matter's financials, ledger view — plus the matter docket,
+  // so the Timeline shows the new entry right away (item 2).
   if (back === "today") { showView("today"); return; }
   finView = 2;
-  // Re-render the open matter's financials (the entry may belong to
-  // another matter when the ledger filter shows it — the detail page
-  // must stay on the matter it opened).
-  renderFinancials(matter(currentMatterId) || m);
+  rerenderMatterAfterChange(m);
 }
 function openTimeWizard(matterId, editingEntry, returnTo) {
   const m = matter(matterId) || matter(currentMatterId) || S.matters[0];
@@ -537,7 +552,7 @@ function renderFinView2(m) {
           <div class="meta">${esc(L("suggestedFrom"))}: ${esc(sg.sourceLabel)} · ${esc(sg.date)} · ${esc(sg.category)}</div>
           ${dup ? `<div class="fin-alert amber">⚠ ${esc(L("possibleDuplicate"))}</div>` : ""}
           <div class="row-actions">
-            <label>${esc(L("hours"))} <input type="number" class="sg-hours" value="${sg.hours}" min="0.1" step="0.1" style="width:80px"></label>
+            <label>${esc(L("hours"))} <input type="number" class="sg-hours" value="${round2h(sg.hours)}" min="0.1" step="0.1" style="width:80px"></label>
             <button class="primary-btn sg-approve">${esc(L("approve"))}</button>${lawyerOnlyTag()}
             <button class="ghost-btn sg-reject">${esc(L("reject"))}</button>
           </div>
@@ -561,16 +576,19 @@ function renderFinView2(m) {
     if (!canEditEntry(currentRole(), found.entry.owner, S.currentUserId)) { denyWithLawyerBlock(`edit time entry “${found.entry.item}”`); return; }
     openTimeWizard(found.matterId, { ...found.entry, matterId: found.matterId });
   }));
-  host.querySelectorAll("[data-tw-del]").forEach((b) => b.addEventListener("click", () => {
+  host.querySelectorAll("[data-tw-del]").forEach((b) => b.addEventListener("click", async () => {
     const found = findFinEntry(b.dataset.twDel);
     if (!found) return;
     if (!canEditEntry(currentRole(), found.entry.owner, S.currentUserId)) { denyWithLawyerBlock(`delete time entry “${found.entry.item}”`); return; }
-    if (!confirm(L("twDeleteConfirm"))) return;
+    // In-app confirmation, not native confirm(): native dialogs are
+    // auto-dismissed in the live-browser harness, so a Delete confirmed
+    // that way never ran and the row just stayed.
+    if (!(await confirmInApp(L("twDeleteConfirm"), L("twDelete")))) return;
     const finDel = S.finance[found.matterId];
     finDel.entries = finDel.entries.filter((e) => e.id !== found.entry.id);
     save();
     log(`Deleted time entry for ${matter(found.matterId).name}: ${found.entry.item} — ${fmtHours(found.entry.hours)}`, found.matterId);
-    renderFinancials(m);
+    rerenderMatterAfterChange(m);
     toast(L("twDeleted") + " ✓");
   }));
   const approveOne = (id) => {
@@ -580,15 +598,15 @@ function renderFinView2(m) {
     // is billable until a lawyer approves it.
     if (blockIfLawyerOnly("approveSuggestion", `approve suggested time “${sg.item}” as billable`)) return;
     const card = host.querySelector(`[data-sg="${id}"]`);
-    const hours = parseFloat(card.querySelector(".sg-hours").value) || sg.hours;
+    const hours = round2h(parseFloat(card.querySelector(".sg-hours").value) || sg.hours);
     // An approved suggestion is billable time that is now invoiced — the
     // same rule as a logged entry: Billable → billing "Invoiced"
     // (outstanding), never Unbilled.
     fin.entries.push({ id: `te-${Date.now()}`, date: sg.date, item: sg.item, category: sg.category, hours, status: "Billable", owner: S.currentUserId, billing: "Invoiced", source: sg.sourceType });
     sg.status = "approved";
     save();
-    log(`Approved suggested time for ${m.name}: ${sg.item} — ${hours} h`, m.id);
-    renderFinancials(m);
+    log(`Approved suggested time for ${m.name}: ${sg.item} — ${fmtHours(hours)}`, m.id);
+    rerenderMatterAfterChange(m);
     toast(L("suggestionApproved"));
   };
   host.querySelectorAll(".sg-approve").forEach((b) => b.addEventListener("click", () => approveOne(b.closest(".sg-card").dataset.sg)));
@@ -597,7 +615,7 @@ function renderFinView2(m) {
     sg.status = "rejected";
     save();
     log(`Rejected suggested time for ${m.name}: ${sg.item}`, m.id);
-    renderFinancials(m);
+    rerenderMatterAfterChange(m);
     toast(L("suggestionRejected"));
   }));
   const allBtn = $("sg-approve-all");

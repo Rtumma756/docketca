@@ -285,6 +285,46 @@ untested live flow is unfinished work.
     options, validation, overlap warning and permissions are
     unchanged. Regression section 25 + DOM smoke cover the card, the
     return, and the totals matching the ledger.
+42. Delete uses an in-app confirmation (Dec 5 UAT): ledger Delete asks
+    in a visible sheet ("Delete this time entry? This cannot be
+    undone." with Delete / Cancel), never a native confirm() — the
+    native dialog is auto-dismissed in the live-browser harness, so a
+    Delete confirmed that way never ran and the row just stayed, with
+    no toast. Confirming removes the row, updates the totals, and
+    logs the audit entry; cancelling removes nothing. The owner-or-
+    lawyer gate is unchanged (a non-owner, non-lawyer still gets the
+    "Needs a lawyer" block + audit entry). Regression section 26 +
+    DOM smoke (sheet appears, confirm deletes, cancel keeps, no
+    native dialog anywhere in the run).
+43. Timeline re-renders after logging (Dec 5 UAT): a newly logged time
+    entry appears in the matter-detail Timeline immediately, without
+    a reload — the same as History. After any ledger change (log,
+    delete, approve/reject a suggestion) the whole matter detail
+    re-renders (financials + docket/Timeline), not just the
+    financials. Regression section 26 + DOM smoke (Timeline contains
+    the new entry right after confirm).
+44. Time fields accept typed input (Dec 5 UAT): the wizard's start/end
+    time fields accept real keyboard typing (click, type digits) as
+    well as fill() — the UAT browser's fill() returned not_editable,
+    which is a test-environment quirk, not an app defect: fill() and
+    keyboard.type() both set the value in the smoke browser, and the
+    UAT tester changed the time with the spinbutton + ArrowUp in the
+    same browser, which is keyboard input into the same field. DOM
+    smoke pins the keyboard path (click + keyboard.type("08:30") →
+    value 08:30).
+45. Hours round to 2 decimals (Dec 5 UAT): a suggested entry's Hours
+    field never shows the float32 long form (0.20000000298023224 for
+    0.2 h) — the suggestion input renders the rounded value, and
+    approving records the rounded hours. Regression section 26
+    (round2h) + DOM smoke (first .sg-hours value is "0.2").
+46. No rate on fixed-fee summaries (Dec 5 UAT): on fixed-fee /
+    Contingency entries the wizard's Step 3 live line and the Step 4
+    review show "Rate: —" instead of "Rate: $300/h (Activity rate)"
+    — the amount is $0 and billing is Non-billable by arrangement,
+    and buildTimeEntry records no rate for them (entryRate()'s
+    activity-rate fallback is what used to leak into the summaries).
+    Regression section 26 + DOM smoke (fixed-fee live line and review
+    show "Rate: —" with no "/h").
 
 ## UAT checklist (live browser, as a user — Dec 5, 2026)
 

@@ -9,7 +9,7 @@ import {
 } from "../rules.js";
 import { STRINGS } from "../i18n.js";
 import { buildSeed } from "../seed.js";
-import { summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway, retainerSummary, summarizeBI, RATES, entryDollars, entryRate, entryRateSource, entryBilling, isPossibleDuplicate, buildTimeEntry, findOverlap, ledgerEntries, todayTime } from "../finance.js";
+import { summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway, retainerSummary, summarizeBI, RATES, entryDollars, entryRate, entryRateSource, entryBilling, isPossibleDuplicate, buildTimeEntry, findOverlap, ledgerEntries, todayTime, round2h } from "../finance.js";
 import { canDo, LAWYER_ONLY_ACTIONS, roleLabelKey, canEditEntry } from "../permissions.js";
 
 let pass = 0, fail = 0;
@@ -511,6 +511,45 @@ for (const jur of ["BC", "AB", "FC"]) {
   check("today's hours count every entry (2 seeded + 2 + 1 non-billable = 5 h)", t.hours === 5, JSON.stringify(t));
   check("today's dollars count billable value only ($500 + $600)", t.dollars === 1100, JSON.stringify(t));
   check("today's non-billable hours are named separately (1 h)", t.nonBillHours === 1, JSON.stringify(t));
+}
+// ---- 26. Delete confirmation, Timeline re-render, rounded hours, no rate on fixed-fee summaries (Dec 5 UAT, commit 0b7c2b2) ----
+{
+  const finSrc = fs.readFileSync(new URL("../fin.js", import.meta.url), "utf-8");
+  const appSrc = fs.readFileSync(new URL("../app.js", import.meta.url), "utf-8");
+  const htmlSrc = fs.readFileSync(new URL("../index.html", import.meta.url), "utf-8");
+  // 1. Delete no longer uses native confirm() — the live-browser harness
+  // auto-dismisses native dialogs, so a Delete confirmed that way never
+  // ran (row stayed, no toast). The DOM smoke only passed delete because
+  // it registered page.on("dialog", d => d.accept()).
+  check("fin.js no longer calls native confirm() for delete", !finSrc.includes('confirm(L("twDeleteConfirm"))'));
+  check("delete uses the in-app confirmation", finSrc.includes('await confirmInApp(L("twDeleteConfirm")'));
+  check("app.js provides confirmInApp and exports it", appSrc.includes("function confirmInApp") && appSrc.includes("confirmInApp,"));
+  check("index.html has the confirm sheet", htmlSrc.includes('id="confirm-sheet"') && htmlSrc.includes('id="confirm-ok"') && htmlSrc.includes('id="confirm-cancel"'));
+  // 2. The Timeline re-renders after a ledger change: twConfirm, delete,
+  // approve and reject all re-render the whole matter detail (financials
+  // + docket/Timeline), not just the financials.
+  check("rerenderMatterAfterChange re-renders the matter detail when one is open", finSrc.includes("if (currentMatterId) renderMatterDetail();"));
+  for (const site of ["rerenderMatterAfterChange(m);"]) {
+    check(`fin.js re-renders the matter after a ledger change (${site})`, finSrc.includes(site));
+  }
+  check("twConfirm re-renders the matter detail after logging", finSrc.includes("finView = 2;\n  rerenderMatterAfterChange(m);"));
+  // 3. Hours round to 2 decimals: the float32 long form 0.20000000298023224
+  // must never render.
+  check("round2h(0.20000000298023224) === 0.2", round2h(0.20000000298023224) === 0.2, String(round2h(0.20000000298023224)));
+  check("round2h(0.125) === 0.13", round2h(0.125) === 0.13);
+  check("round2h(2) === 2", round2h(2) === 2);
+  check("suggestion input renders the rounded hours", finSrc.includes("round2h(sg.hours)"));
+  check("approving a suggestion records the rounded hours", finSrc.includes("round2h(parseFloat"));
+  // 4. Fixed-fee / Contingency summaries show no rate: buildTimeEntry
+  // records no rate for them, and the summaries branch on byArrangement
+  // instead of falling back to the activity rate.
+  const s = buildSeed();
+  const adeyemi = s.matters.find((m) => m.name.includes("Adeyemi"));
+  const ff = buildTimeEntry({ matter: adeyemi, category: "Research", item: "Fixed fee probe", date: iso(new Date()), startMin: 540, endMin: 600, owner: "u-patel", status: "Billable", today: iso(new Date()), rateSource: "activity", customRate: null });
+  check("fixed-fee entry records no rate", ff.ok && ff.entry.rate == null && ff.entry.rateSource == null, JSON.stringify(ff.entry));
+  check("fixed-fee entry is Non-billable by arrangement, $0", ff.ok && ff.entry.status === "Non-billable" && ff.entry.byArrangement === "Fixed fee" && entryDollars(ff.entry) === 0);
+  check("summaries branch on byArrangement for the rate line", finSrc.includes("if (e.byArrangement) return") && finSrc.includes("twRateText"));
+  check("live line and review use the rate helper, not the raw fallback", finSrc.includes("${twRateText(e)}") && finSrc.includes("${twRateText(built.entry)}"));
 }
 // ---- 18. Syntax: all JS files parse ----
 for (const f of ["rules.js", "i18n.js", "seed.js", "finance.js", "app.js", "fin.js", "permissions.js"]) {

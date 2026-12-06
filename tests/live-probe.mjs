@@ -44,6 +44,12 @@ check("fin.js served contains the ledger matter filter", finJs.includes("finLedg
 const financeJs = (await get("/finance.js")).text;
 check("finance.js served contains the time-entry builder", financeJs.includes("buildTimeEntry") && financeJs.includes("findOverlap") && financeJs.includes("ledgerEntries"));
 check("finance.js served contains the rate resolution", financeJs.includes("entryRate") && financeJs.includes("twErrCustomRate") && financeJs.includes("twErrMatterRate"));
+check("finance.js served rounds hours to 2 decimals", financeJs.includes("round2h") && financeJs.includes("Math.round((Number(h) || 0) * 100) / 100"));
+check("app.js served contains the in-app confirmation (no native confirm() for delete)", appJs.includes("confirmInApp") && appJs.includes("confirm-sheet"));
+check("index.html served contains the confirm sheet", home.text.includes('id="confirm-sheet"'));
+check("fin.js served re-renders the matter detail after a ledger change", finJs.includes("rerenderMatterAfterChange") && finJs.includes("renderMatterDetail();"));
+check("fin.js served hides the rate on fixed-fee summaries", finJs.includes("twRateText") && finJs.includes("if (e.byArrangement) return"));
+check("fin.js served no longer calls native confirm() for delete", !finJs.includes('confirm(L("twDeleteConfirm"))'));
 check("rules.js served contains the local timestamp", rules.includes("localStamp"));
 check("fin.js served contains the rate options", finJs.includes("rateSource") && finJs.includes("tw-custom-rate"));
 check("app.js served contains the Today time card", appJs.includes("today-time-card") && appJs.includes("today-log-btn"));

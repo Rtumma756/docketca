@@ -60,6 +60,13 @@ export function fmtCAD(n) {
 export function fmtHours(h) {
   return (Math.round(h * 10) / 10).toString().replace(/\.0$/, "") + " h";
 }
+// Hours are stored as decimals (0.2 h = 12 min). A stored value can
+// arrive as a float32-style long decimal (0.20000000298023224) and the
+// suggestion input used to render it raw. Round to 2 decimals at every
+// render and approval so a user never sees the long form.
+export function round2h(h) {
+  return Math.round((Number(h) || 0) * 100) / 100;
+}
 
 // ---- Shared analytics engine (Releases 1-4) ----
 // One ledger per matter feeds every view: financials, ledger, analytics,
