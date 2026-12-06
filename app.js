@@ -1,6 +1,6 @@
 // DocketCA — Phase 1 prototype. Browser-only, localStorage, no server, no keys.
 // Demo honesty: every date is illustrative; rule sets carry a DEMO badge.
-import { buildChart, buildLimitation, RULE_SETS, HOLIDAYS, iso, parseISO, addCalDays, fmtDate, fmtDateShort, plainDue, DEMO_NOTICE, computeDeadline, computeDaysBefore, previewDragMove, cascadeRows } from "./rules.js";
+import { buildChart, buildLimitation, RULE_SETS, HOLIDAYS, iso, localStamp, parseISO, addCalDays, fmtDate, fmtDateShort, plainDue, DEMO_NOTICE, computeDeadline, computeDaysBefore, previewDragMove, cascadeRows } from "./rules.js";
 import { renderFinancials, finSummaryLine, renderMatterDetail, renderFirmBI, openTimeWizard } from "./fin.js";
 import { t } from "./i18n.js";
 import { buildSeed, USERS, CURRENT_USER_ID } from "./seed.js";
@@ -85,7 +85,7 @@ function statusOf(dl) {
   return dl.status || "Confirmed";
 }
 function log(what, matterId = null) {
-  S.activity.unshift({ at: new Date().toISOString().slice(0, 16).replace("T", " "), by: S.currentUserId, what, matterId });
+  S.activity.unshift({ at: localStamp(new Date()), by: S.currentUserId, what, matterId });
   save();
 }
 function toast(msg) {
@@ -505,7 +505,7 @@ function verifyDeadline(id) {
   if (dl.critical && blockIfLawyerOnly("verifyCritical", `verify critical date “${dl.name}”`)) return;
   const prev = { by: dl.verifiedBy, at: dl.verifiedAt };
   dl.verifiedBy = S.currentUserId;
-  dl.verifiedAt = new Date().toISOString().slice(0, 16).replace("T", " ");
+  dl.verifiedAt = localStamp(new Date());
   dl.history = dl.history || [];
   dl.history.push({ at: dl.verifiedAt, by: S.currentUserId, what: "Verified (second-person check)" });
   save();

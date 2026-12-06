@@ -43,6 +43,10 @@ check("fin.js served contains the time wizard", finJs.includes("openTimeWizard")
 check("fin.js served contains the ledger matter filter", finJs.includes("finLedgerMatter") && finJs.includes("ledgerMatterChipsHTML"));
 const financeJs = (await get("/finance.js")).text;
 check("finance.js served contains the time-entry builder", financeJs.includes("buildTimeEntry") && financeJs.includes("findOverlap") && financeJs.includes("ledgerEntries"));
+check("finance.js served contains the rate resolution", financeJs.includes("entryRate") && financeJs.includes("twErrCustomRate") && financeJs.includes("twErrMatterRate"));
+check("rules.js served contains the local timestamp", rules.includes("localStamp"));
+check("fin.js served contains the rate options", finJs.includes("rateSource") && finJs.includes("tw-custom-rate"));
+check("app.js served stamps the audit log in local time", appJs.includes("localStamp(new Date())"));
 check("app.js served uses the v3 storage key", appJs.includes("docketca-v3"));
 check("seed.js served contains the matter rates", seed.includes("hourlyRate"));
 const perms = (await get("/permissions.js")).text;

@@ -21,6 +21,15 @@ export function iso(d) {
   const day = String(d.getDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
 }
+// Audit timestamps: LOCAL date + time ("2026-12-05 19:30"). The old code
+// used toISOString() (UTC), so an evening entry in EST stamped the next
+// day — Dec 5, 7:30 p.m. EST is Dec 6, 00:30 UTC. Same local-components
+// convention as iso(): never UTC for anything the user reads.
+export function localStamp(d) {
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${iso(d)} ${hh}:${mm}`;
+}
 export function parseISO(s) {
   const [y, m, d] = s.split("-").map(Number);
   return new Date(y, m - 1, d);

@@ -112,6 +112,7 @@ await page.fill("#tw-item", "390px wizard check");
 await page.click("#tw-next");
 await page.waitForTimeout(200);
 await overflow("time wizard step 3");
+check("390px time wizard step 3: rate options render", (await page.locator("#tw-rate .chip").count()) === 3);
 await page.click("#tw-cancel");
 await page.waitForTimeout(200);
 

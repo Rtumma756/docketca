@@ -245,6 +245,14 @@ check("wizard review shows the entry (Chen, Research, 2 h, $600, Invoiced)", (aw
 await page.click("#tw-confirm");
 await page.waitForTimeout(400);
 check("wizard closes after confirm", (await page.locator("#time-sheet.hidden").count()) === 1);
+// Audit log stamps local time: the newest entry carries today's LOCAL
+// date (an evening entry in EST must not stamp tomorrow, as UTC did).
+check("audit log stamps local time (today's local date)", await page.evaluate(() => {
+  const s = JSON.parse(localStorage.getItem("docketca-v3"));
+  const now = new Date();
+  const local = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  return s.activity[0].at.startsWith(local);
+}));
 // View 2: Time ledger — entry appears, totals reconcile (Billable+uninvoiced = unbilled).
 await page.locator("[data-finview='2']").click();
 await page.waitForTimeout(300);
@@ -396,6 +404,7 @@ await page.locator("#fin-matter-chips .chip[data-ledger-matter='m-adeyemi']").cl
 await page.waitForTimeout(300);
 await page.click("#fin-log-btn");
 await page.waitForTimeout(300);
+check("wizard pre-selects the ledger filter matter (Adeyemi)", (await page.locator("#tw-matter").inputValue()) === "m-adeyemi");
 check("fixed-fee matter shows the arrangement note on step 1", (await page.locator("#tw-body").innerText()).includes("Fixed fee"));
 await page.click("#tw-next");
 await page.waitForTimeout(200);
@@ -405,6 +414,7 @@ await page.fill("#tw-item", "Fixed fee test research");
 await page.click("#tw-next");
 await page.waitForTimeout(200);
 check("fixed-fee step 3 has no status select (arrangement decides)", (await page.locator("#tw-status").count()) === 0 && (await page.locator("#tw-body").innerText()).includes("Fixed-fee arrangement"));
+check("fixed-fee step 3 shows no rate options (arrangement decides, never billed)", (await page.locator("#tw-rate").count()) === 0);
 await page.click("#tw-next");
 await page.waitForTimeout(200);
 check("fixed-fee review shows Non-billable by arrangement, $0", (await page.locator("#tw-body").innerText()).includes("Non-billable by arrangement") && (await page.locator("#tw-body").innerText()).includes("$0"));
@@ -447,6 +457,82 @@ check("wizard stays on step 3 after a blocked Next", (await page.locator("#tw-da
 await page.click("#tw-cancel");
 await page.waitForTimeout(200);
 check("wizard cancels cleanly", (await page.locator("#time-sheet.hidden").count()) === 1);
+
+// Empty description: Next shows a plain-words inline message and stays on step 2.
+await page.click("#fin-log-btn");
+await page.waitForTimeout(300);
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+await page.locator("#tw-cats .chip[data-tw-cat='Research']").click();
+await page.waitForTimeout(200);
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+check("empty description shows the inline message", (await page.locator("#tw-item-err").innerText()).includes("Add a short description of the work"));
+check("wizard stays on step 2 with an empty description", (await page.locator("#tw-item").count()) === 1);
+await page.fill("#tw-item", "Description added after the prompt");
+await page.waitForTimeout(200);
+check("typing a description clears the inline message", (await page.locator("#tw-item-err").count()) === 0);
+await page.click("#tw-cancel");
+await page.waitForTimeout(200);
+
+// Rate options: activity (default) / matter / custom, recorded on the entry.
+// The ledger filter is Chen, so the wizard pre-selects Chen.
+await page.click("#fin-log-btn");
+await page.waitForTimeout(300);
+check("wizard pre-selects the ledger filter matter (Chen)", (await page.locator("#tw-matter").inputValue()) === "m-chen");
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+await page.locator("#tw-cats .chip[data-tw-cat='Research']").click();
+await page.waitForTimeout(200);
+await page.fill("#tw-item", "Rate switch research");
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+check("step 3 offers the three rate options", (await page.locator("#tw-rate .chip").count()) === 3);
+check("matter-rate option is enabled for Chen and shows $300/h", (await page.locator("#tw-rate .chip[data-tw-rate='matter']").isEnabled()) && (await page.locator("#tw-rate .chip[data-tw-rate='matter']").innerText()).includes("$300"));
+await page.fill("#tw-start", "09:00");
+await page.fill("#tw-end", "11:00");
+await page.waitForTimeout(200);
+check("live amount defaults to the activity rate ($600, 2 h × $300/h)", (await page.locator("#tw-live").innerText()).includes("$600") && (await page.locator("#tw-live").innerText()).includes("Activity rate"));
+await page.locator("#tw-rate .chip[data-tw-rate='custom']").click();
+await page.waitForTimeout(200);
+await page.fill("#tw-custom-rate", "275");
+await page.waitForTimeout(200);
+check("live amount updates to $550 on the custom rate (2 h × $275/h)", (await page.locator("#tw-live").innerText()).includes("$550") && (await page.locator("#tw-live").innerText()).includes("Custom rate"));
+// Custom rate $0 blocks with a plain-words message.
+await page.fill("#tw-custom-rate", "0");
+await page.waitForTimeout(200);
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+check("custom rate $0 is blocked with a plain-words message", (await page.locator("#toast").textContent()).includes("above $0"));
+check("wizard stays on step 3 after the blocked custom rate", (await page.locator("#tw-date").count()) === 1);
+await page.fill("#tw-custom-rate", "275");
+await page.waitForTimeout(200);
+await page.locator("#tw-rate .chip[data-tw-rate='matter']").click();
+await page.waitForTimeout(200);
+check("live amount follows the matter rate ($600 at $300/h)", (await page.locator("#tw-live").innerText()).includes("$600") && (await page.locator("#tw-live").innerText()).includes("Matter rate"));
+await page.locator("#tw-rate .chip[data-tw-rate='custom']").click();
+await page.waitForTimeout(200);
+check("switching back to custom restores $275/h ($550)", (await page.locator("#tw-live").innerText()).includes("$550"));
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+check("review shows the custom rate and its source ($275/h, Custom rate)", (await page.locator("#tw-body").innerText()).includes("$275/h") && (await page.locator("#tw-body").innerText()).includes("Custom rate"));
+await page.click("#tw-confirm");
+await page.waitForTimeout(400);
+check("ledger row shows the rate and source ($275/h, Custom rate)", (await page.locator(".fin-ledger-row:has-text('Rate switch research')").innerText()).includes("$275/h") && (await page.locator(".fin-ledger-row:has-text('Rate switch research')").innerText()).includes("Custom rate"));
+// Edit re-opens with the rate choice preserved.
+await page.locator(".fin-ledger-row:has-text('Rate switch research')").locator("[data-tw-edit]").click();
+await page.waitForTimeout(300);
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+await page.click("#tw-next");
+await page.waitForTimeout(200);
+check("edit re-opens with the custom rate choice preserved", (await page.locator("#tw-rate .chip[data-tw-rate='custom']").getAttribute("class")).includes("active") && (await page.locator("#tw-custom-rate").inputValue()) === "275");
+await page.click("#tw-cancel");
+await page.waitForTimeout(200);
+// Clean up the probe entry (logged by u-patel, the current profile).
+await page.locator(".fin-ledger-row:has-text('Rate switch research')").locator("[data-tw-del]").click();
+await page.waitForTimeout(400);
+check("rate probe entry deleted", (await page.locator(".fin-ledger-row:has-text('Rate switch research')").count()) === 0);
 
 // Edit + delete: the owner edits their own entry, then deletes it.
 const smokeRow = page.locator(".fin-ledger-row:has-text('Smoke test research')");

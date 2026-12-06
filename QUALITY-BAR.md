@@ -244,6 +244,36 @@ untested live flow is unfinished work.
     touching another's entry gets the "Needs a lawyer" block + audit
     entry. The AI-suggestion approval flow is unchanged. Regression
     section 22 + DOM smoke cover the full flow end to end.
+39. Rate choice in the Log time wizard (Dec 5): the rate is a choice
+    per entry, not a hard rule — Step 3 offers Activity rate (default,
+    the selected activity's rate), Matter rate (the matter's
+    hourlyRate; disabled with a plain-words note when the matter has
+    no rate), and Custom rate ($/h typed for this entry only). The
+    amount updates live as the option or the custom value changes; the
+    review shows the rate and which option produced it. The saved
+    entry records rate + rateSource ("activity" | "matter" |
+    "custom"); the ledger row shows both; editing re-opens with the
+    choice preserved. Fixed fee / Contingency matters show no rate
+    options and stay Non-billable by arrangement ($0). Custom rate
+    must be > 0 (plain-words error); a matter rate that does not
+    exist is refused, never guessed. Seeded/legacy entries carry no
+    rate field and resolve to the activity rate, so no seed/storage
+    migration was needed (storage stays docketca-v3). Clerk CAN log
+    time and choose a rate; edit/delete stays owner-or-lawyer.
+    Regression section 23 + DOM smoke cover the full flow.
+40. UAT fixes (Dec 5, same round): (a) audit timestamps are local
+    time — the audit log and the verification stamps used
+    toISOString() (UTC), so a 7:30 p.m. EST entry stamped Dec 6; they
+    now use localStamp() (same local-components convention as
+    iso()), and a regression test pins a 19:30 local stamp to Dec 5;
+    (b) the Log time wizard pre-selects the ledger's matter filter
+    when one is active (Adeyemi filter → Adeyemi), instead of always
+    defaulting to Chen — opening from a matter page still pre-selects
+    that matter; (c) an empty work-item description now shows a
+    plain-words inline message ("Add a short description of the
+    work") when Next is tapped, and clears as soon as the user types
+    — the toast alone was missed. Regression section 24 + DOM smoke
+    cover all three.
 
 ## UAT checklist (live browser, as a user — Dec 5, 2026)
 
@@ -307,6 +337,14 @@ untested live flow is unfinished work.
   $600 and the review, and see the entry in Chen's ledger as Invoiced;
   switch the ledger filter to All matters and see every matter's entries
   with per-matter totals; log 1 h on Adeyemi and confirm it lands as
-  Non-billable by arrangement, $0, never billed.
+  Non-billable by arrangement, $0, never billed. Rate choice: switch
+  the rate to Custom $275/h and confirm the live $550 and the review
+  showing the custom rate; check the ledger row shows $275/h (Custom
+  rate); edit the entry and confirm the choice is preserved. Filter
+  pre-select: set the ledger filter to Adeyemi and open Log time — the
+  wizard must pre-select Adeyemi. Empty description: tap Next with no
+  description — an inline "Add a short description of the work" must
+  appear. Audit time: log an entry in the evening and check History
+  shows today's date, not tomorrow's.
 - Phone-only (never claimed verified from the VM): 390px overflow check
   beyond headless, swipe feel on a real phone.

@@ -4,12 +4,12 @@ import fs from "node:fs";
 import { execSync } from "node:child_process";
 import {
   computeDeadline, computeDaysBefore, computeLimitation, buildChart,
-  buildLimitation, RULE_SETS, iso, parseISO, cascadeRows, previewDragMove,
+  buildLimitation, RULE_SETS, iso, localStamp, parseISO, cascadeRows, previewDragMove,
   isHoliday,
 } from "../rules.js";
 import { STRINGS } from "../i18n.js";
 import { buildSeed } from "../seed.js";
-import { summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway, retainerSummary, summarizeBI, RATES, entryDollars, entryBilling, isPossibleDuplicate, buildTimeEntry, findOverlap, ledgerEntries } from "../finance.js";
+import { summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway, retainerSummary, summarizeBI, RATES, entryDollars, entryRate, entryRateSource, entryBilling, isPossibleDuplicate, buildTimeEntry, findOverlap, ledgerEntries } from "../finance.js";
 import { canDo, LAWYER_ONLY_ACTIONS, roleLabelKey, canEditEntry } from "../permissions.js";
 
 let pass = 0, fail = 0;
@@ -439,6 +439,59 @@ for (const jur of ["BC", "AB", "FC"]) {
   check("clerk cannot edit another's entry", canEditEntry("Law Clerk", "u-tremblay", "u-nair") === false);
   check("paralegal cannot edit another's entry", canEditEntry("Paralegal", "u-tremblay", "u-patel") === false);
   check("lawyer can delete any entry", canEditEntry("Lawyer", "u-nair", "u-tremblay") === true);
+}
+// ---- 23. Rate options in the Log time wizard (Dec 5) ----
+// The rate is a CHOICE per entry, not a hard rule: activity (default),
+// matter, or custom. The resolved rate + source are recorded on the
+// entry; the ledger shows them; an edit re-opens with the same choice.
+{
+  const s = buildSeed();
+  const chen = s.matters.find((m) => m.id === "m-chen");
+  const adeyemi = s.matters.find((m) => m.id === "m-adeyemi");
+  const today = "2026-12-05";
+  const base = { matter: chen, category: "Research", item: "Rate probe", date: today, startMin: 540, endMin: 660, owner: "u-patel", status: "Billable", today };
+  // (a) Activity rate is the default: 2 h Research → $600 at $300/h.
+  const a = buildTimeEntry({ ...base });
+  check("activity rate is the default (rate $300, source activity)", a.ok && a.entry.rate === 300 && a.entry.rateSource === "activity", JSON.stringify(a));
+  check("activity-rate entry amounts to $600", a.ok && entryDollars(a.entry) === 600);
+  const a2 = buildTimeEntry({ ...base, rateSource: "activity" });
+  check("explicit activity choice matches the default", a2.ok && a2.entry.rate === 300 && a2.entry.rateSource === "activity");
+  // (b) Matter rate: a matter with hourlyRate $350 prices 2 h at $700.
+  const b = buildTimeEntry({ ...base, matter: { ...chen, hourlyRate: 350 }, rateSource: "matter" });
+  check("matter rate prices 2 h at $700 ($350/h)", b.ok && b.entry.rate === 350 && b.entry.rateSource === "matter" && entryDollars(b.entry) === 700, JSON.stringify(b));
+  // A matter rate that does not exist is refused — never guessed.
+  check("matter rate with no hourlyRate is blocked", buildTimeEntry({ ...base, matter: { ...chen, hourlyRate: null }, rateSource: "matter" }).error === "twErrMatterRate");
+  check("matter rate with $0 hourlyRate is blocked", buildTimeEntry({ ...base, matter: { ...chen, hourlyRate: 0 }, rateSource: "matter" }).error === "twErrMatterRate");
+  // (c) Custom rate: 2 h at $275 → $550, recorded as custom.
+  const c = buildTimeEntry({ ...base, rateSource: "custom", customRate: 275 });
+  check("custom rate prices 2 h at $550 ($275/h)", c.ok && c.entry.rate === 275 && c.entry.rateSource === "custom" && entryDollars(c.entry) === 550, JSON.stringify(c));
+  check("custom rate $0 is blocked", buildTimeEntry({ ...base, rateSource: "custom", customRate: 0 }).error === "twErrCustomRate");
+  check("custom rate negative is blocked", buildTimeEntry({ ...base, rateSource: "custom", customRate: -50 }).error === "twErrCustomRate");
+  check("custom rate missing is blocked", buildTimeEntry({ ...base, rateSource: "custom", customRate: null }).error === "twErrCustomRate");
+  // Fixed fee: rate options cannot bill — still Non-billable, $0, no rate recorded.
+  const f = buildTimeEntry({ matter: adeyemi, category: "Research", item: "Fixed fee probe", date: today, startMin: 540, endMin: 660, owner: "u-patel", status: "Billable", today, rateSource: "custom", customRate: 500 });
+  check("fixed-fee entry with a custom rate is still Non-billable $0", f.ok && f.entry.status === "Non-billable" && entryDollars(f.entry) === 0, JSON.stringify(f));
+  check("fixed-fee entry records no rate", f.ok && f.entry.rate === undefined && f.entry.rateSource === undefined);
+  // entryDollars honours the recorded rate; legacy entries (no rate field) resolve to the activity rate.
+  check("entryDollars uses the recorded custom rate", entryDollars({ category: "Research", hours: 2, status: "Billable", rate: 275, rateSource: "custom" }) === 550);
+  check("entryDollars uses the recorded matter rate", entryDollars({ category: "Research", hours: 2, status: "Billable", rate: 350, rateSource: "matter" }) === 700);
+  check("legacy entry without a rate field resolves to the activity rate", entryDollars({ category: "Drafting", hours: 1.5, status: "Billable" }) === 600);
+  check("entryRate/entryRateSource fall back to activity for legacy entries", entryRate({ category: "Court prep", hours: 1, status: "Billable" }) === 400 && entryRateSource({ category: "Court prep", hours: 1, status: "Billable" }) === "activity");
+  // Seeded totals are unchanged by the rate fields — the fallback keeps every seeded amount.
+  const chenSum = summarizeFinance(s.finance["m-chen"].entries, 15000, 0);
+  check("seeded Chen totals unchanged ($11,500 + $2,350 = $13,850)", chenSum.billed === 11500 && chenSum.unbilled === 2350 && chenSum.total === 13850);
+}
+// ---- 24. Audit timestamps are local time, never UTC (Dec 5 UAT) ----
+{
+  // 7:30 p.m. local on Dec 5 stamps Dec 5 — the old toISOString code
+  // stamped Dec 6 (00:30 UTC). Deterministic in any zone: the input is
+  // built from local components, so the stamp must read back the same.
+  check("localStamp(Dec 5, 19:30 local) reads Dec 5 19:30", localStamp(new Date(2026, 11, 5, 19, 30)) === "2026-12-05 19:30", localStamp(new Date(2026, 11, 5, 19, 30)));
+  check("localStamp just after midnight stays the same day", localStamp(new Date(2026, 11, 5, 0, 5)) === "2026-12-05 00:05");
+  check("localStamp pads single digits", localStamp(new Date(2026, 0, 3, 9, 7)) === "2026-01-03 09:07");
+  const appSrc = fs.readFileSync(new URL("../app.js", import.meta.url), "utf-8");
+  check("app.js no longer stamps audit/verification times with toISOString (UTC)", !appSrc.includes("toISOString().slice(0, 16)"));
+  check("app.js stamps the audit log with localStamp", appSrc.includes("localStamp(new Date())"));
 }
 // ---- 18. Syntax: all JS files parse ----
 for (const f of ["rules.js", "i18n.js", "seed.js", "finance.js", "app.js", "fin.js", "permissions.js"]) {

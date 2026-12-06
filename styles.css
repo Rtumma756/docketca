@@ -103,6 +103,7 @@ label small { display: block; font-weight: 400; margin-top: 4px; }
 .chips { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
 .chip { background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px; font-weight: 600; min-height: 40px; }
 .chip.active { background: var(--navy); color: #fff; border-color: var(--navy); }
+.chip[disabled] { opacity: .45; cursor: not-allowed; }
 #matter-picker { width: auto; min-width: 170px; }
 
 /* Sync badge */

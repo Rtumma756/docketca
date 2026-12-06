@@ -36,12 +36,14 @@ export function buildSeed() {
   // Matter rates: hourlyRate is the matter's standard/reference rate —
   // the Research rate ($300/h), the rate of each Hourly matter's largest
   // activity block (Chen Research 12.5 h, Patel Research 6 h). Amounts
-  // are NOT computed from it: the seed prices work by activity
+  // are NOT computed from it by default: the seed prices work by activity
   // (Research $300, Court prep $400, Client comm $250, Drafting $400,
-  // Admin $200 — see finance.js RATES), so the time wizard computes the
-  // amount from the activity rate and shows it live. Adeyemi is Fixed
-  // fee, so it has no hourly rate and its time is non-billable by
-  // arrangement.
+  // Admin $200 — see finance.js RATES), so the time wizard defaults to
+  // the activity rate and shows it live. The rate is a choice per entry,
+  // not a hard rule: the wizard also offers the matter rate (this
+  // hourlyRate) or a custom $/h, and records the rate + source on the
+  // entry. Adeyemi is Fixed fee, so it has no hourly rate and its time
+  // is non-billable by arrangement.
   const matters = [
     {
       id: "m-chen", number: "M-2026-0147", client: "Mei Chen", name: "Chen v. Northview Holdings",

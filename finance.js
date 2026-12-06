@@ -13,7 +13,18 @@ export const SHORT_LABELS = { Research: "Research", "Court prep": "Court", "Clie
 
 export function entryDollars(e) {
   if (e.status === "Non-billable") return 0;
-  return (RATES[e.category] || 0) * e.hours;
+  return entryRate(e) * e.hours;
+}
+
+// The rate an entry was priced at. New entries record it explicitly
+// (rate + rateSource); seeded/legacy entries carry no rate field, so
+// they resolve to the activity rate — the rate they were priced at.
+export function entryRate(e) {
+  if (typeof e.rate === "number" && e.rate > 0) return e.rate;
+  return RATES[e.category] || 0;
+}
+export function entryRateSource(e) {
+  return e.rateSource || "activity";
 }
 
 // entries: [{date, item, category, hours, status}] — status is one of
@@ -61,15 +72,22 @@ export function entryBilling(e) {
 }
 
 // ---- Matter-wise time docketing: build a real docket entry ----
-// Amounts use the activity rates (RATES) — the same rates every seeded
-// entry uses. A matter's hourlyRate is its standard/reference rate, not
-// the amount engine: the seed prices work by activity, so a single
-// matter-wide rate would make new entries inconsistent with the seeded
-// entries of the same activity. Verified from the seed: Chen has no
-// single $300/h rate — $300/h is the Research rate (Chen's largest
+// Amounts default to the activity rates (RATES) — the same rates every
+// seeded entry uses. A matter's hourlyRate is its standard/reference
+// rate, not the amount engine: the seed prices work by activity, so a
+// single matter-wide rate would make new entries inconsistent with the
+// seeded entries of the same activity. Verified from the seed: Chen has
+// no single $300/h rate — $300/h is the Research rate (Chen's largest
 // activity block, 12.5 h / $3,750); Court prep and Drafting are $400/h,
 // Client comm $250/h, Admin $200/h.
-export function buildTimeEntry({ matter, category, item, date, startMin, endMin, durationMin, owner, status, today }) {
+// The rate is a CHOICE per entry, not a hard rule (Dec 5): the caller
+// passes rateSource "activity" (default — the selected activity's
+// rate), "matter" (the matter's hourlyRate), or "custom" (customRate,
+// this entry only). The resolved rate and its source are recorded on
+// the entry (rate, rateSource) so the ledger can show them and an edit
+// re-opens with the same choice. Fixed-fee / Contingency matters never
+// bill time, so no rate is recorded for them at all.
+export function buildTimeEntry({ matter, category, item, date, startMin, endMin, durationMin, owner, status, today, rateSource, customRate }) {
   if (!matter) return { ok: false, error: "twErrMatter" };
   if (!CATEGORIES.includes(category)) return { ok: false, error: "twErrCategory" };
   if (!String(item || "").trim()) return { ok: false, error: "twErrItem" };
@@ -90,12 +108,28 @@ export function buildTimeEntry({ matter, category, item, date, startMin, endMin,
   // non-billable by arrangement, amount $0 — never silently billed.
   const byArrangement = matter.feeArrangement && matter.feeArrangement !== "Hourly" ? matter.feeArrangement : null;
   const finalStatus = byArrangement ? "Non-billable" : (status || "Billable");
+  // Resolve the rate choice. The wizard disables the matter-rate option
+  // when the matter has no rate, but the engine still refuses it rather
+  // than silently falling back — a wrong rate must never be guessed.
+  let rate = null, source = null;
+  if (!byArrangement) {
+    if (rateSource === "custom") {
+      if (!(customRate > 0)) return { ok: false, error: "twErrCustomRate" };
+      rate = customRate; source = "custom";
+    } else if (rateSource === "matter") {
+      if (!(matter.hourlyRate > 0)) return { ok: false, error: "twErrMatterRate" };
+      rate = matter.hourlyRate; source = "matter";
+    } else {
+      rate = RATES[category] || 0; source = "activity";
+    }
+  }
   const entry = {
     id: `te-${Date.now()}`,
     date, item: String(item).trim(), category, hours,
     status: finalStatus, owner,
     billing: finalStatus === "Billable" ? "Invoiced" : finalStatus === "Unbilled" ? "Unbilled" : "—",
   };
+  if (rate != null) { entry.rate = rate; entry.rateSource = source; }
   if (startMin != null && endMin != null) { entry.startMin = startMin; entry.endMin = endMin; }
   if (byArrangement) entry.byArrangement = byArrangement;
   return { ok: true, entry };

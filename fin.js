@@ -5,7 +5,7 @@
 // during evaluation).
 import { $, esc, L, save, log, toast, user, matter, renderReports, renderMatterDocket, showView, S, currentMatterId, blockIfLawyerOnly, denyWithLawyerBlock, currentRole, lawyerOnlyTag } from "./app.js";
 import { iso, addCalDays } from "./rules.js";
-import { RATES, CATEGORIES, SHORT_LABELS, summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway, retainerSummary, summarizeBI, entryBilling, fmtCAD, fmtHours, entryDollars, isPossibleDuplicate, buildTimeEntry, findOverlap, ledgerEntries } from "./finance.js";
+import { RATES, CATEGORIES, SHORT_LABELS, summarizeFinance, summarizeFinanceFull, avgWeeklyFees, forecastRunway, retainerSummary, summarizeBI, entryBilling, fmtCAD, fmtHours, entryDollars, entryRate, entryRateSource, isPossibleDuplicate, buildTimeEntry, findOverlap, ledgerEntries } from "./finance.js";
 import { canEditEntry } from "./permissions.js";
 
 // ---------- MATTER FINANCIALS (benchmark: "Matter financial intelligence") ----------
@@ -118,6 +118,10 @@ function twFromMin(min) {
   return `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
 }
 function twMatter() { return matter(tw.matterId); }
+// i18n key for a rate source ("activity" | "matter" | "custom").
+function twRateSourceKey(source) {
+  return source === "matter" ? "twRateMatter" : source === "custom" ? "twRateCustom" : "twRateActivity";
+}
 function twArrangementNote(m) {
   if (!m) return "";
   if (m.feeArrangement === "Fixed fee") return `<div class="fin-alert amber">${esc(L("twFixedFeeNote"))}</div>`;
@@ -141,6 +145,7 @@ function twDraftEntry() {
     endMin: tw.mode === "range" ? twToMin(tw.end) : null,
     durationMin: tw.mode === "duration" ? twDraftMinutes() : null,
     owner: S.currentUserId, status: tw.status, today: iso(new Date()),
+    rateSource: tw.rateSource, customRate: tw.customRate === "" ? null : parseFloat(tw.customRate),
   });
 }
 // Overlap warning for the current draft (range mode only, same person,
@@ -160,7 +165,7 @@ function twRefreshLive() {
   const ov = twOverlap();
   if (!built.ok) { live.innerHTML = `<p class="hint">${esc(L(built.error))}</p>`; return; }
   const e = built.entry;
-  live.innerHTML = `<p><strong>${esc(L("twDuration"))}: ${fmtHours(e.hours)} · ${esc(L("twRate"))}: ${fmtCAD(RATES[tw.category])}/h · ${esc(L("twAmount"))}: ${fmtCAD(entryDollars(e))}</strong> (${esc(entryBilling(e))}${e.byArrangement ? ` · ${esc(L("twByArrangement"))}` : ""})</p>${ov ? `<div class="fin-alert amber">⚠ ${esc(L("twOverlapWarn"))}</div>` : ""}`;
+  live.innerHTML = `<p><strong>${esc(L("twDuration"))}: ${fmtHours(e.hours)} · ${esc(L("twRate"))}: ${fmtCAD(entryRate(e))}/h (${esc(L(twRateSourceKey(entryRateSource(e))))}) · ${esc(L("twAmount"))}: ${fmtCAD(entryDollars(e))}</strong> (${esc(entryBilling(e))}${e.byArrangement ? ` · ${esc(L("twByArrangement"))}` : ""})</p>${ov ? `<div class="fin-alert amber">⚠ ${esc(L("twOverlapWarn"))}</div>` : ""}`;
 }
 function twCollectStep() {
   if (!tw) return;
@@ -173,6 +178,7 @@ function twCollectStep() {
     const h = $("tw-dur-h"); if (h) tw.durH = h.value;
     const mm = $("tw-dur-m"); if (mm) tw.durM = mm.value;
     const st = $("tw-status"); if (st) tw.status = st.value;
+    const cr = $("tw-custom-rate"); if (cr) tw.customRate = cr.value;
   }
 }
 function twValidateStep() {
@@ -180,7 +186,10 @@ function twValidateStep() {
   if (tw.step === 2) {
     if (!tw.category) return "twErrCategory";
     twCollectStep();
-    if (!String(tw.item || "").trim()) return "twErrItem";
+    // Empty description: flag it inline (the toast alone was missed —
+    // Next just stayed on the step with no visible message).
+    if (!String(tw.item || "").trim()) { tw.itemErr = true; return "twErrItem"; }
+    tw.itemErr = false;
   }
   if (tw.step === 3) {
     twCollectStep();
@@ -213,6 +222,7 @@ function renderTimeStep() {
       <h3>${esc(L("twStepActivity"))}</h3>
       <div class="chips" id="tw-cats">${CATEGORIES.map((c) => `<button class="chip ${tw.category === c ? "active" : ""}" data-tw-cat="${esc(c)}">${esc(c)}</button>`).join("")}</div>
       <label>${esc(L("workItem"))}<input type="text" id="tw-item" value="${esc(tw.item)}" placeholder="e.g. Draft factum"></label>
+      ${tw.itemErr ? `<p class="fin-alert amber" id="tw-item-err">${esc(L("twErrItemInline"))}</p>` : ""}
       <p class="hint">${esc(m?.name || "")}</p>`;
   } else if (tw.step === 3) {
     const fixed = m && m.feeArrangement !== "Hourly";
@@ -230,6 +240,15 @@ function renderTimeStep() {
       ${fixed ? twArrangementNote(m) : `<label>${esc(L("status"))}<select id="tw-status">
         ${["Billable", "Unbilled", "Non-billable"].map((st) => `<option ${tw.status === st ? "selected" : ""}>${st}</option>`).join("")}
       </select></label>`}
+      ${fixed ? "" : `
+      <h3>${esc(L("twRate"))}</h3>
+      <div class="chips" id="tw-rate">
+        <button class="chip ${tw.rateSource === "activity" ? "active" : ""}" data-tw-rate="activity">${esc(L("twRateActivity"))} — ${fmtCAD(RATES[tw.category] || 0)}/h</button>
+        <button class="chip ${tw.rateSource === "matter" ? "active" : ""}" data-tw-rate="matter" ${m.hourlyRate > 0 ? "" : "disabled"}>${esc(L("twRateMatter"))} — ${m.hourlyRate > 0 ? fmtCAD(m.hourlyRate) + "/h" : "—"}</button>
+        <button class="chip ${tw.rateSource === "custom" ? "active" : ""}" data-tw-rate="custom">${esc(L("twRateCustom"))}</button>
+      </div>
+      ${tw.rateSource === "custom" ? `<label>${esc(L("twCustomRate"))}<input type="number" id="tw-custom-rate" min="1" step="1" value="${esc(tw.customRate)}"></label>` : ""}
+      ${m.hourlyRate > 0 ? "" : `<p class="hint">${esc(L("twNoMatterRate"))}</p>`}`}
       <div id="tw-live"></div>`;
   } else {
     const built = twDraftEntry();
@@ -239,7 +258,7 @@ function renderTimeStep() {
         <p><strong>${esc(m?.name || "")}</strong> · ${esc(m?.number || "")}</p>
         <p>${esc(tw.category || "")} — ${esc(tw.item)}</p>
         <p>${esc(tw.date)}${tw.mode === "range" ? ` · ${esc(tw.start)} – ${esc(tw.end)}` : ""}</p>
-        ${built.ok ? `<p>${esc(L("twDuration"))}: ${fmtHours(built.entry.hours)} · ${esc(L("twRate"))}: ${fmtCAD(RATES[tw.category])}/h · ${esc(L("twAmount"))}: <strong>${fmtCAD(entryDollars(built.entry))}</strong></p>
+        ${built.ok ? `<p>${esc(L("twDuration"))}: ${fmtHours(built.entry.hours)} · ${esc(L("twRate"))}: ${fmtCAD(entryRate(built.entry))}/h (${esc(L(twRateSourceKey(entryRateSource(built.entry))))}) · ${esc(L("twAmount"))}: <strong>${fmtCAD(entryDollars(built.entry))}</strong></p>
         <p>${esc(L("twBilling"))}: ${esc(entryBilling(built.entry))}${built.entry.byArrangement ? ` · ${esc(L("twByArrangement"))} (${esc(built.entry.byArrangement)})` : ""}</p>` : `<p class="hint">${esc(L(built.error))}</p>`}
       </div>
       ${ov ? `<div class="fin-alert amber">⚠ ${esc(L("twOverlapWarn"))}</div>` : ""}`;
@@ -260,7 +279,9 @@ function wireTimeStep() {
   const next = $("tw-next");
   if (next) next.onclick = () => {
     const err = twValidateStep();
-    if (err) { toast(L(err)); return; }
+    // Re-render on a failed Next so an inline message (e.g. the empty
+    // description note) actually appears — a toast alone was missed.
+    if (err) { toast(L(err)); renderTimeStep(); return; }
     twCollectStep();
     tw.step++;
     renderTimeStep();
@@ -268,10 +289,13 @@ function wireTimeStep() {
   const confirm = $("tw-confirm");
   if (confirm) confirm.onclick = twConfirm;
   const matterSel = $("tw-matter");
-  if (matterSel) matterSel.onchange = () => { tw.matterId = matterSel.value; renderTimeStep(); };
+  if (matterSel) matterSel.onchange = () => { tw.matterId = matterSel.value; if (tw.rateSource === "matter" && !(twMatter()?.hourlyRate > 0)) tw.rateSource = "activity"; renderTimeStep(); };
   document.querySelectorAll("#tw-cats .chip").forEach((c) => c.addEventListener("click", () => { tw.category = c.dataset.twCat; renderTimeStep(); }));
+  document.querySelectorAll("#tw-rate .chip").forEach((c) => c.addEventListener("click", () => { tw.rateSource = c.dataset.twRate; twCollectStep(); renderTimeStep(); }));
+  const customRateInput = $("tw-custom-rate");
+  if (customRateInput) customRateInput.oninput = () => { tw.customRate = customRateInput.value; twRefreshLive(); };
   const itemInput = $("tw-item");
-  if (itemInput) itemInput.oninput = () => { tw.item = itemInput.value; };
+  if (itemInput) itemInput.oninput = () => { tw.item = itemInput.value; if (tw.itemErr && String(itemInput.value).trim()) { tw.itemErr = false; const errEl = $("tw-item-err"); if (errEl) errEl.remove(); } };
   document.querySelectorAll("#tw-mode .chip").forEach((c) => c.addEventListener("click", () => { tw.mode = c.dataset.twMode; twCollectStep(); renderTimeStep(); }));
   for (const [id, key] of [["tw-date", "date"], ["tw-start", "start"], ["tw-end", "end"], ["tw-dur-h", "durH"], ["tw-dur-m", "durM"]]) {
     const el = $(id);
@@ -292,12 +316,12 @@ function twConfirm() {
     const prev = fin.entries[idx];
     fin.entries[idx] = { ...built.entry, id: prev.id, owner: prev.owner };
     save();
-    log(`Edited time entry for ${m.name}: ${built.entry.item} — ${fmtHours(built.entry.hours)} (${built.entry.status})`, m.id);
+    log(`Edited time entry for ${m.name}: ${built.entry.item} — ${fmtHours(built.entry.hours)} (${built.entry.status}${built.entry.rate != null ? `, ${fmtCAD(built.entry.rate)}/h ${L(twRateSourceKey(built.entry.rateSource))}` : ""})`, m.id);
     toast(L("twUpdated") + " ✓");
   } else {
     fin.entries.push(built.entry);
     save();
-    log(`Logged time for ${m.name}: ${built.entry.item} — ${fmtHours(built.entry.hours)} (${built.entry.status}, ${fmtCAD(entryDollars(built.entry))})`, m.id);
+    log(`Logged time for ${m.name}: ${built.entry.item} — ${fmtHours(built.entry.hours)} (${built.entry.status}, ${fmtCAD(entryDollars(built.entry))}${built.entry.rate != null ? `, ${fmtCAD(built.entry.rate)}/h ${L(twRateSourceKey(built.entry.rateSource))}` : ""})`, m.id);
     toast(L("twLogged") + " ✓");
   }
   tw = null;
@@ -319,6 +343,9 @@ function openTimeWizard(matterId, editingEntry) {
       durH: editingEntry.startMin != null ? "" : String(Math.floor(editingEntry.hours)),
       durM: editingEntry.startMin != null ? "" : String(Math.round((editingEntry.hours % 1) * 60)),
       status: editingEntry.status,
+      rateSource: editingEntry.rateSource || "activity",
+      customRate: editingEntry.rateSource === "custom" && editingEntry.rate != null ? String(editingEntry.rate) : "",
+      itemErr: false,
     };
   } else {
     tw = {
@@ -326,6 +353,8 @@ function openTimeWizard(matterId, editingEntry) {
       category: null, item: "", date: iso(new Date()),
       mode: "range", start: "09:00", end: "10:00", durH: "1", durM: "0",
       status: "Billable",
+      rateSource: "activity", customRate: "",
+      itemErr: false,
     };
   }
   $("tw-title").textContent = editingEntry ? L("twEditTitle") : L("twTitle");
@@ -339,9 +368,12 @@ function findFinEntry(id) {
   }
   return null;
 }
-function wireLogButton(m) {
+function wireLogButton(m, preferId) {
   const btn = $("fin-log-btn");
-  if (btn) btn.onclick = () => openTimeWizard(m.id);
+  // From the Time Ledger with a matter filter active, the wizard opens
+  // on the filtered matter — not always on the open matter's Chen. From
+  // a matter page (no filter) it still pre-selects that matter.
+  if (btn) btn.onclick = () => openTimeWizard(preferId || m.id);
 }
 
 // Vertical bar chart: value ON the bar, full label below, units in the
@@ -443,7 +475,7 @@ function ledgerRowsHTML(entries, showMatter) {
     const st = e.status === "Billable" ? "statusBillable" : e.status === "Unbilled" ? "statusUnbilled" : "statusNonBillable";
     const short = e.status === "Non-billable" ? L("nonBillableShort") : L(st);
     const b = entryBilling(e);
-    return `<div class="fin-ledger-row ledger-wide"><span class="fin-ledger-date">${esc(e.date)}${e.startMin != null && e.endMin != null ? `<br><span class="hint">${esc(twFromMin(e.startMin))}–${esc(twFromMin(e.endMin))}</span>` : ""}</span><span class="fin-ledger-item"><strong>${esc(user(e.owner || S.currentUserId).name)}</strong> — ${esc(e.item)} <span class="hint">· ${esc(e.category)}${showMatter ? ` · ${esc(e.matterName || "")}` : ""}${e.byArrangement ? ` · ${esc(L("twByArrangement"))}` : ""}</span><br><button class="link-btn" data-tw-edit="${esc(e.id)}">${esc(L("twEdit"))}</button> <button class="link-btn" data-tw-del="${esc(e.id)}">${esc(L("twDelete"))}</button></span><span class="fin-ledger-hours">${fmtHours(e.hours)} · ${fmtCAD(entryDollars(e))}</span><span class="tag ${e.status === "Billable" ? "verified" : e.status === "Unbilled" ? "review" : "firm"}">${esc(short)}</span><span class="tag ${b === "Paid" ? "verified" : b === "Invoiced" ? "review" : "firm"}">${esc(b === "—" ? "—" : L(b.toLowerCase()))}</span></div>`;
+    return `<div class="fin-ledger-row ledger-wide"><span class="fin-ledger-date">${esc(e.date)}${e.startMin != null && e.endMin != null ? `<br><span class="hint">${esc(twFromMin(e.startMin))}–${esc(twFromMin(e.endMin))}</span>` : ""}</span><span class="fin-ledger-item"><strong>${esc(user(e.owner || S.currentUserId).name)}</strong> — ${esc(e.item)} <span class="hint">· ${esc(e.category)}${showMatter ? ` · ${esc(e.matterName || "")}` : ""}${e.byArrangement ? ` · ${esc(L("twByArrangement"))}` : ""}${e.status !== "Non-billable" ? ` · ${fmtCAD(entryRate(e))}/h (${esc(L(twRateSourceKey(entryRateSource(e))))})` : ""}</span><br><button class="link-btn" data-tw-edit="${esc(e.id)}">${esc(L("twEdit"))}</button> <button class="link-btn" data-tw-del="${esc(e.id)}">${esc(L("twDelete"))}</button></span><span class="fin-ledger-hours">${fmtHours(e.hours)} · ${fmtCAD(entryDollars(e))}</span><span class="tag ${e.status === "Billable" ? "verified" : e.status === "Unbilled" ? "review" : "firm"}">${esc(short)}</span><span class="tag ${b === "Paid" ? "verified" : b === "Invoiced" ? "review" : "firm"}">${esc(b === "—" ? "—" : L(b.toLowerCase()))}</span></div>`;
   }).join("") || `<p class="hint">${esc(L("noResults"))}</p>`;
 }
 function ledgerMatterChipsHTML(m, eff) {
@@ -508,7 +540,7 @@ function renderFinView2(m) {
     </div>`;
   wireFinTabs(m);
   wireSliceChips(m);
-  wireLogButton(m);
+  wireLogButton(m, eff === "All" ? null : eff);
   host.querySelectorAll("#fin-matter-chips .chip").forEach((c) => c.addEventListener("click", () => {
     finLedgerMatter = c.dataset.ledgerMatter === "All" ? "All" : c.dataset.ledgerMatter;
     renderFinancials(m);
