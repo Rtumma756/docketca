@@ -206,7 +206,7 @@ export function applyLang() {
   $("review-unchecked").textContent = L("reviewUnchecked");
   $("rule-change-open").textContent = L("reviewEach");
   document.querySelectorAll("#today-filters .chip").forEach((c) => {
-    c.textContent = L(c.dataset.filter === "mine" ? "mine" : c.dataset.filter === "everyone" ? "everyone" : "critical");
+    c.textContent = L({ mine: "mine", everyone: "everyone", critical: "critical", overdue: "overdue" }[c.dataset.filter] || "critical");
   });
   // Strings that were hardcoded English in index.html and never translated.
   $("step1-sample").textContent = L("step1Sample");

@@ -237,6 +237,12 @@ label small { display: block; font-weight: 400; margin-top: 4px; }
 /* Reports */
 .report-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin-bottom: 12px; }
 .report-card h2 { margin-bottom: 4px; }
+/* Cards that name a destination are buttons: pointer + hover affordance
+   (Dec 5 UAT: the "Rule-change impact" card was dead). Static cards
+   (Docket feeds preview, saved-view list) carry no affordance. */
+.report-card[data-goto] { cursor: pointer; }
+.report-card[data-goto]:hover { border-color: var(--blue); }
+.report-card[data-goto]:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .big-num { font-size: 30px; font-weight: 800; }
 
 /* Sheets / modals */

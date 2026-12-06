@@ -807,6 +807,35 @@ for (const jur of ["BC", "AB", "FC"]) {
   check("whyClosed is declared in the transient state", appSrcFor("state.js").includes("whyClosed: false"));
   check("whyClosed is reset by Reset demo", appSrc.includes("state.whyClosed = false;"));
 }
+// ---- 33. Reports cards navigate (Dec 5 UAT of af6085b) ----
+// The Reports "Rule-change impact / 1 / Rule change centre" card did
+// nothing when clicked — renderReports built all five cards as plain
+// divs with no handler at all, so the UAT had to reach the centre via
+// the ⌘K search result. The same was true of the other cards that name
+// a destination. Root cause, in code: no click wiring anywhere in
+// renderReports. Every card that names a destination now navigates;
+// the two cards with no destination stay static by design (Docket feeds
+// is an explicit Phase 3 preview with no live feeds; the saved-view
+// names are buttons that apply their filter instead of a card link).
+{
+  const viewsSrc = appSrcFor("views.js");
+  const todaySrc = appSrcFor("today.js");
+  const coreSrc = appSrcFor("core.js");
+  const htmlSrc = fs.readFileSync(new URL("../index.html", import.meta.url), "utf-8");
+  const cssSrc = fs.readFileSync(new URL("../styles.css", import.meta.url), "utf-8");
+  check("rule-impact card carries a destination (rulechange)", viewsSrc.includes('data-goto="rulechange"') && viewsSrc.includes('L("ruleImpact")'));
+  check("overdue and workload cards carry a destination (today)", (viewsSrc.match(/data-goto="today"/g) || []).length === 2);
+  check("report cards wire click + keyboard to showView", viewsSrc.includes('card.addEventListener("click", go)') && viewsSrc.includes('showView(card.dataset.goto)') && viewsSrc.includes('if (e.key === "Enter" || e.key === " ")'));
+  check("report cards are buttons for assistive tech", viewsSrc.includes('role="button" tabindex="0"'));
+  check("docket-feeds card is static (no destination exists — Phase 3 preview)", viewsSrc.includes('report-card--static"><h2>${esc(L("docketFeeds"))}'));
+  check("saved-view names are buttons that apply their filter", viewsSrc.includes('class="link-btn saved-view-btn"') && viewsSrc.includes('data-filter="${esc(v.filter)}"'));
+  check("applySavedView sets the filter, clears the matter filter, navigates", viewsSrc.includes("function applySavedView(filter)") && viewsSrc.includes("state.todayFilter = filter;") && viewsSrc.includes('state.matterFilter = "";') && viewsSrc.includes('showView("today");'));
+  check("applySavedView syncs the Today filter chips", viewsSrc.includes('x.classList.toggle("active", x.dataset.filter === filter)'));
+  check("Today supports the overdue filter (seeded saved view needs it)", todaySrc.includes('if (state.todayFilter === "overdue") list = list.filter((d) => statusOf(d) === "Overdue");'));
+  check("Today filter group has an Overdue chip", htmlSrc.includes('data-filter="overdue"'));
+  check("applyLang translates the Overdue chip", coreSrc.includes('overdue: "overdue"'));
+  check("clickable report cards carry a pointer + hover affordance", cssSrc.includes(".report-card[data-goto] { cursor: pointer; }") && cssSrc.includes(".report-card[data-goto]:hover"));
+}
 // ---- 18. Syntax: all JS files parse ----
 for (const f of ["rules.js", "i18n.js", "seed.js", "finance.js", "state.js", "core.js", "today.js", "review.js", "views.js", "app.js", "fin.js", "permissions.js"]) {
   try { execSync(`node --check ${f}`, { cwd: new URL("..", import.meta.url).pathname, stdio: "pipe" }); check(`node --check ${f}`, true); }

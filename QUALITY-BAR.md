@@ -40,7 +40,9 @@ counts to regression 359/359, DOM smoke 199/199, 390px sweep 32/32.
 The Dec 5 first-tap / reset / reviewer-Why / no-auto-Why round
 (regression §32, smoke first-tap + mid-click-rescue + Why-dialog +
 reset-sheet checks) brings the counts to regression 402/402, DOM smoke
-224/224, 390px sweep 32/32.
+224/224, 390px sweep 32/32. The Dec 5 Reports-cards-navigate round
+(regression §33, smoke card-navigation + saved-view checks) brings the
+counts to regression 414/414, DOM smoke 231/231, 390px sweep 32/32.
 
 ## Standing rules (user-set)
 
@@ -496,6 +498,24 @@ reset-sheet checks) brings the counts to regression 402/402, DOM smoke
     reviewer, reset brings the sheet back immediately, desktop first
     taps for Law Clerk and Lawyer, synthetic mid-click re-render
     rescue) + live probe.
+55. Reports cards navigate (Dec 5 UAT of af6085b): the Reports
+    "Rule-change impact / 1 / Rule change centre" card did nothing
+    when clicked — renderReports built all five cards as plain divs
+    with no handler at all, so the centre was reachable only via the
+    ⌘K search result. Every card that names a destination now
+    navigates: Overdue & near-miss → Today, Rule-change impact → Rule
+    change centre, Workload → Today (click + keyboard Enter/Space,
+    role="button", pointer cursor + hover border). The saved-view
+    names are buttons that apply their filter and navigate to Today
+    ("My critical dates" → Critical filter; "Overdue — all matters"
+    → Overdue filter, which needed a new Today filter branch and an
+    Overdue chip — there was no matching filter before). The Docket
+    feeds card stays static by design: it is an explicit Phase 3
+    preview with no live feeds, so it has no destination and carries
+    no clickable affordance. Regression section 33 + DOM smoke
+    (each card navigates, saved views apply their filters, feeds
+    card does not navigate, keyboard Enter opens the centre) + live
+    probe.
 
 ## UAT checklist (live browser, as a user — Dec 5, 2026)
 

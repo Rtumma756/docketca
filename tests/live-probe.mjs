@@ -113,5 +113,14 @@ check("today.js served shares the Why body between panel and dialog", todayJs.in
 check("today.js served no longer auto-selects a deadline for the Why panel", !todayJs.includes("const first = list.find((d) => statusOf(d) === \"Overdue\")"));
 check("today.js served keeps a closed Why panel closed", todayJs.includes("if (state.whyClosed) { panel.classList.add(\"hidden\"); return; }"));
 check("index.html served contains the Why dialog", home.text.includes('id="why-dialog"') && home.text.includes('id="why-dialog-body"'));
+// Reports cards navigate (Dec 5 UAT of af6085b): the "Rule-change
+// impact" card was dead — every card that names a destination must
+// navigate there. The saved-view names apply their filter instead.
+check("views.js served wires the report cards to their destinations", viewsJs.includes('data-goto="rulechange"') && viewsJs.includes('showView(card.dataset.goto)') && viewsJs.includes('class="link-btn saved-view-btn"'));
+check("views.js served applies saved views as Today filters", viewsJs.includes("function applySavedView(filter)") && viewsJs.includes('showView("today");'));
+check("today.js served supports the overdue filter for the saved view", todayJs.includes('state.todayFilter === "overdue"'));
+check("index.html served has the Overdue filter chip", home.text.includes('data-filter="overdue"'));
+check("core.js served translates the Overdue chip", coreJs.includes('overdue: "overdue"'));
+check("styles.css served marks navigable report cards", css.includes(".report-card[data-goto] { cursor: pointer; }"));
 console.log(`\nLive probe (${BASE}): ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

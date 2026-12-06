@@ -15,6 +15,10 @@ export function visibleDeadlines() {
   let list = state.S.deadlines.filter((d) => d.status !== "Done" || state.S._showDone);
   if (state.todayFilter === "mine") list = list.filter((d) => d.owner === state.S.currentUserId);
   if (state.todayFilter === "critical") list = list.filter((d) => d.critical);
+  // "Overdue" is a Today filter too — the seeded saved view "Overdue —
+  // all matters" applies it (Dec 5 UAT: the Reports saved-view names
+  // were dead text). There was no matching filter before this.
+  if (state.todayFilter === "overdue") list = list.filter((d) => statusOf(d) === "Overdue");
   if (state.matterFilter) list = list.filter((d) => d.matterId === state.matterFilter);
   return list;
 }

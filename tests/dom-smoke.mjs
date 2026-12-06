@@ -494,6 +494,50 @@ const reportsText = await page.locator("#view-reports").innerText();
 check("Reports BI section renders", reportsText.includes("Firm-wide business intelligence"));
 check("Reports BI shares the view-5 slice (Tremblay $4,600)", reportsText.includes("$4,600"));
 
+// Reports cards navigate (Dec 5 UAT of af6085b): the "Rule-change
+// impact" card was dead — every card that names a destination must
+// navigate there, and the static ones must not.
+await page.locator('.report-card[data-goto="rulechange"]').click();
+await page.waitForTimeout(300);
+check("Reports rule-impact card navigates to the Rule change centre", await page.locator("#view-rulechange.active").count() === 1);
+await page.click("#nav-reports");
+await page.waitForTimeout(300);
+await page.locator('.report-card[data-goto="today"]').first().click();
+await page.waitForTimeout(300);
+check("Reports overdue card navigates to Today", await page.locator("#view-today.active").count() === 1);
+await page.click("#nav-reports");
+await page.waitForTimeout(300);
+await page.locator('.report-card[data-goto="today"]').nth(1).click();
+await page.waitForTimeout(300);
+check("Reports workload card navigates to Today", await page.locator("#view-today.active").count() === 1);
+await page.click("#nav-reports");
+await page.waitForTimeout(300);
+await page.locator('.saved-view-btn[data-filter="critical"]').click();
+await page.waitForTimeout(300);
+check("saved view 'My critical dates' navigates to Today with the Critical filter", await page.locator("#view-today.active").count() === 1 && await page.locator('#today-filters .chip[data-filter="critical"].active').count() === 1);
+await page.click("#nav-reports");
+await page.waitForTimeout(300);
+await page.locator('.saved-view-btn[data-filter="overdue"]').click();
+await page.waitForTimeout(300);
+check("saved view 'Overdue — all matters' navigates to Today with the Overdue filter", await page.locator("#view-today.active").count() === 1 && await page.locator('#today-filters .chip[data-filter="overdue"].active').count() === 1);
+await page.click("#nav-reports");
+await page.waitForTimeout(300);
+await page.locator(".report-card--static", { hasText: "Court docket monitoring" }).click();
+await page.waitForTimeout(300);
+check("docket-feeds preview card does not navigate (no destination)", await page.locator("#view-reports.active").count() === 1);
+await page.locator('.report-card[data-goto="rulechange"]').focus();
+await page.keyboard.press("Enter");
+await page.waitForTimeout(300);
+check("Reports rule-impact card opens on keyboard Enter", await page.locator("#view-rulechange.active").count() === 1);
+// Leave Today unfiltered for the tests that follow: the saved-view
+// checks above leave the Overdue filter on, which would hide the
+// deadline the later clerk flow adds (the filter itself is working
+// as designed — this only restores the default state).
+await page.click("#nav-today");
+await page.waitForTimeout(300);
+await page.locator('#today-filters .chip[data-filter="everyone"]').click();
+await page.waitForTimeout(300);
+
 // ---- Law Clerk profile: switch, allowed flow, blocked actions, switch back ----
 // The switcher is in the header; the clerk is P. Nair (u-nair, Law Clerk).
 await page.selectOption("#profile-switcher", "u-nair");
