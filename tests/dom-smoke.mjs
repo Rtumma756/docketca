@@ -44,6 +44,10 @@ await page.waitForTimeout(600);
 
 // Setup modal (W1) shows on first load; complete it.
 check("setup modal visible on first load", await page.locator("#setup-modal:not(.hidden)").count() === 1);
+// Setup role list offers Law Clerk (Dec 5 UAT): the seeded persona is
+// P. Nair — Law Clerk, but the list only had Lawyer / Paralegal / Solo /
+// Admin.
+check("setup role list offers Law Clerk", await page.locator("#setup-role option[value='clerk']").count() === 1 && (await page.locator("#setup-role option[value='clerk']").innerText()) === "Law Clerk");
 // First load: the welcome sheet is up and the Why panel must NOT be
 // visible behind it — the sheet's right edge used to cover the sticky
 // panel's left 46px (measured 46x361 px at desktop widths, Dec 5 UAT).
@@ -133,12 +137,35 @@ await page.waitForTimeout(200);
 
 // Done + undo bar.
 const before = await page.locator("#view-today .dl-row").count();
+const doneName = await page.locator("#view-today .dl-row .dl-name").first().innerText();
 await page.locator("#view-today .dl-row .dl-done-btn").first().click();
 await page.waitForTimeout(300);
 check("Done shows undo bar (10s window)", await page.locator("#undo-bar:not(.hidden)").count() === 1);
 await page.click("#undo-btn");
 await page.waitForTimeout(300);
 check("Undo restores the row", (await page.locator("#view-today .dl-row").count()) === before);
+// Undo writes a reversal to the audit trail (Dec 5 UAT of ab757b7): the
+// matter Timeline used to keep "Completed ..." with no record of the
+// undo, so a deadline that was still pending read as completed. The
+// trail is append-only — both lines must survive, completion first.
+const activity = await page.evaluate(() => JSON.parse(localStorage.getItem("docketca-v3")).activity);
+check("activity keeps the Completed line after undo", activity.some((a) => a.what === `Completed “${doneName}”`), JSON.stringify(activity.slice(0, 5)));
+check("activity records the undo reversal", activity.some((a) => a.what === `Undid completion of “${doneName}”`));
+const doneMatter = await page.evaluate((name) => {
+  const s = JSON.parse(localStorage.getItem("docketca-v3"));
+  const dl = s.deadlines.find((d) => d.name === name);
+  const m = dl ? s.matters.find((x) => x.id === dl.matterId) : null;
+  return m ? m.number : null;
+}, doneName);
+await page.click("#nav-matters");
+await page.waitForTimeout(400);
+await page.locator(".matter-card", { hasText: doneMatter }).first().click();
+await page.waitForTimeout(400);
+const undoDocketText = await page.locator("#matter-docket").innerText();
+check("Timeline shows both the completion and its undo", undoDocketText.includes(`Completed “${doneName}”`) && undoDocketText.includes(`Undid completion of “${doneName}”`), undoDocketText.slice(0, 600));
+check("Timeline lists the completion before its undo", undoDocketText.indexOf(`Completed “${doneName}”`) !== -1 && undoDocketText.indexOf(`Completed “${doneName}”`) < undoDocketText.indexOf(`Undid completion of “${doneName}”`));
+await page.click("#nav-today");
+await page.waitForTimeout(400);
 
 // Review screen: source numbers link cards to sentences.
 await page.click("#nav-today"); // ensure nav works

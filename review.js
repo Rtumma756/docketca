@@ -145,10 +145,23 @@ export function confirmCascade() {
   // happened. No move, no log line.
   if (state.pendingCascade.newTriggerDate !== prevTrigger) log(`Trigger date moved for ${m.name} → ${state.pendingCascade.newTriggerDate}; ${state.pendingCascade.rows.length} deadlines recalculated${removed.length ? `; ${removed.length} duplicate deadline${removed.length > 1 ? "s" : ""} superseded` : ""}`, m.id);
   $("cascade-modal").classList.add("hidden");
+  // The undo restores the trigger and every moved date. The audit trail is
+  // append-only: each moved deadline gets a reversal in its own history and
+  // the activity log records the undo — the "Trigger date moved" line is
+  // never deleted. No reversal is logged when the trigger never moved
+  // (the no-op case logs nothing in the first place).
+  const triggerMoved = state.pendingCascade.newTriggerDate !== prevTrigger;
   showUndo(L("cascadePreview") + " — " + m.name, () => {
-    for (const p of prev) { const dl = deadline(p.id); dl.dateISO = p.dateISO; dl.steps = p.steps; }
+    for (const p of prev) {
+      const dl = deadline(p.id);
+      if (!dl) continue;
+      dl.dateISO = p.dateISO; dl.steps = p.steps;
+      dl.history = dl.history || [];
+      dl.history.push({ at: todayISO(), by: state.S.currentUserId, what: `Trigger move undone: restored ${p.dateISO}` });
+    }
     for (const dl of removed) state.S.deadlines.push(dl);
     m.triggerDate = prevTrigger;
+    if (triggerMoved) log(`Undid trigger move for ${m.name} — trigger date restored to ${prevTrigger}`, m.id);
     save();
   });
   toast(L("cascadePreview") + " — " + state.pendingCascade.rows.length + " " + L("navToday"));

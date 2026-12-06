@@ -257,7 +257,15 @@ export function verifyDeadline(id) {
   save();
   log(`Verified “${dl.name}”`, dl.matterId);
   toast(`✓ ${L("verifiedBy")} ${user(state.S.currentUserId).name}`);
-  showUndo(L("verify") + " — " + dl.name, () => { dl.verifiedBy = prev.by; dl.verifiedAt = prev.at; dl.history.pop(); save(); });
+  showUndo(L("verify") + " — " + dl.name, () => {
+    dl.verifiedBy = prev.by; dl.verifiedAt = prev.at;
+    dl.history = dl.history || [];
+    // The audit trail is append-only: the reversal is recorded, the
+    // verification line is never deleted — the Timeline must show both.
+    dl.history.push({ at: localStamp(new Date()), by: state.S.currentUserId, what: "Undid verification" });
+    log(`Undid verification of “${dl.name}”`, dl.matterId);
+    save();
+  });
   render();
 }
 
@@ -274,7 +282,19 @@ export function toggleDone(id) {
   if (dl.status === "Done" && /file|serve|filing|served/i.test(dl.name)) {
     toast(L("draftTimeEntry") + " / " + L("addDisbursement") + " — " + L("nothingPosts"));
   }
-  showUndo((dl.status === "Done" ? L("statusDone") : L("reopen")) + " — " + dl.name, () => { dl.status = prev; dl.history.pop(); save(); });
+  showUndo((dl.status === "Done" ? L("statusDone") : L("reopen")) + " — " + dl.name, () => {
+    // prev === "Done" means the action just undone was a reopening, not a
+    // completion. The audit trail is append-only: the reversal is recorded
+    // in the deadline history and the activity log, and the "Completed" /
+    // "Reopened" line is never deleted — the Timeline must show both, or a
+    // deadline that is still pending reads as completed (Dec 5 UAT).
+    const undoneReopen = prev === "Done";
+    dl.status = prev;
+    dl.history = dl.history || [];
+    dl.history.push({ at: todayISO(), by: state.S.currentUserId, what: undoneReopen ? "Undid reopening" : "Undid completion" });
+    log(`Undid ${undoneReopen ? "reopening" : "completion"} of “${dl.name}”`, dl.matterId);
+    save();
+  });
   render();
 }
 

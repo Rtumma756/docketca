@@ -200,7 +200,7 @@ export function applyLang() {
   $("snooze-reason").placeholder = L("snoozeReasonPlaceholder");
   $("f-manual-name").placeholder = L("manualNamePlaceholder");
   const roleSel = $("setup-role");
-  if (roleSel) [...roleSel.options].forEach((o) => { o.textContent = L({ lawyer: "lawyer", paralegal: "paralegal", solo: "solo", admin: "admin" }[o.value] || o.value); });
+  if (roleSel) [...roleSel.options].forEach((o) => { o.textContent = L({ lawyer: "lawyer", paralegal: "paralegal", solo: "solo", admin: "admin", clerk: "roleLawClerk" }[o.value] || o.value); });
   const startSel = $("setup-start");
   if (startSel) [...startSel.options].forEach((o) => { o.textContent = L({ sample: "sampleMatter", import: "importOpt", real: "realDeadline" }[o.value] || o.value); });
   const trigSel = $("f-event");

@@ -34,7 +34,9 @@ The deploy script's upload cap went back to 90KB after the split — it is
 the tripwire: a file approaching it gets split first. Proof the split
 changed nothing: regression 345/345, DOM smoke 194/194, 390px sweep 32/32,
 live probe green against the deployed site (suite counts include the
-Dec 5 tiny-nits checks that landed in the same tree).
+Dec 5 tiny-nits checks that landed in the same tree). The Dec 5
+undo-audit follow-up (regression §30, smoke Timeline checks) brings the
+counts to regression 359/359, DOM smoke 199/199, 390px sweep 32/32.
 
 ## Standing rules (user-set)
 
@@ -403,6 +405,31 @@ Dec 5 tiny-nits checks that landed in the same tree).
     Lawyer approval required." EN + FR. Regression section 28 + DOM
     smoke (reviewer accept / keep / accept-all end-to-end, Why link
     round-trip) + live probe.
+51. Undo writes a reversal to the audit trail (Dec 5 UAT of ab757b7):
+    marking a deadline Done then Undo used to leave the matter Timeline
+    reading "Completed ..." with no record of the undo, so a deadline
+    that was still pending read as completed. The audit trail is
+    append-only: every undo records its own reversal line — Done undo
+    logs 'Undid completion of "..."' (or 'Undid reopening of "..."'
+    when the undone action was a reopen), verify undo logs 'Undid
+    verification of "..."', cascade undo logs 'Undid trigger move for
+    ... — trigger date restored to ...' (only when the trigger actually
+    moved), calendar-drag undo logs 'Undid calendar move of "..." —
+    restored to ...' — and each affected deadline's own history gets
+    the matching reversal entry. The original line is never deleted:
+    no undo path splices or pops the activity log, and the Done/verify
+    undos no longer pop the deadline history entry. Rule-change
+    decisions and Discard have no undo bar, so there is nothing to
+    reverse there. Regression section 30 + DOM smoke (activity keeps
+    both lines; Timeline shows completion before its undo) + live
+    probe.
+52. Setup role list offers Law Clerk (Dec 5 UAT of ab757b7): the first-
+    load welcome sheet's role list only had Lawyer / Paralegal / Solo /
+    Admin, while the seeded demo persona is P. Nair — Law Clerk. The
+    list now includes Law Clerk (translated in FR as "Auxiliaire
+    juridique"). Permissions are unchanged — Lawyer-only actions stay
+    locked for a Law Clerk. Regression section 30 + DOM smoke (option
+    present at setup) + live probe.
 
 ## UAT checklist (live browser, as a user — Dec 5, 2026)
 

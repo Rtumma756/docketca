@@ -241,7 +241,17 @@ export function confirmDrag() {
   log(`Deadline “${dl.name}” moved on calendar ${prev[0].dateISO} → ${state.pendingDrag.newDateISO}${state.pendingDrag.affected.length > 1 ? `; ${state.pendingDrag.affected.length - 1} dependent${state.pendingDrag.affected.length > 2 ? "s" : ""} recalculated` : ""}`, dl.matterId);
   $("cascade-modal").classList.add("hidden");
   showUndo(L("calendar") + " — " + dl.name, () => {
-    for (const p of prev) { const t = deadline(p.id); if (t) { t.dateISO = p.dateISO; if (p.steps) t.steps = p.steps; if (p.movedInfo) t.movedInfo = p.movedInfo; else delete t.movedInfo; } }
+    // The audit trail is append-only: each moved deadline gets a reversal
+    // in its own history and the activity log records the undo — the
+    // "moved on calendar" line is never deleted.
+    for (const p of prev) {
+      const t = deadline(p.id);
+      if (!t) continue;
+      t.dateISO = p.dateISO; if (p.steps) t.steps = p.steps; if (p.movedInfo) t.movedInfo = p.movedInfo; else delete t.movedInfo;
+      t.history = t.history || [];
+      t.history.push({ at: todayISO(), by: state.S.currentUserId, what: `Calendar move undone: restored ${p.dateISO}` });
+    }
+    log(`Undid calendar move of “${dl.name}” — restored to ${prev[0].dateISO}`, dl.matterId);
     save();
   });
   state.pendingDrag = null;

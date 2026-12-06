@@ -87,5 +87,15 @@ check("seed.js served contains the matter rates", seed.includes("hourlyRate"));
 const perms = (await get("/permissions.js")).text;
 check("permissions.js served contains the lawyer-only list", perms.includes("approveReplenishment") && perms.includes("approveSuggestion"));
 check("permissions.js served contains the entry edit gate", perms.includes("canEditEntry"));
+// Undo writes a reversal to the audit trail (Dec 5 UAT of ab757b7): every
+// undo path logs its own reversal line and never deletes the original.
+check("today.js served logs the Done-undo reversal", todayJs.includes('Undid ${undoneReopen ? "reopening" : "completion"} of') && todayJs.includes('what: undoneReopen ? "Undid reopening" : "Undid completion"'));
+check("today.js served logs the verify-undo reversal", todayJs.includes("Undid verification of") && todayJs.includes('what: "Undid verification"'));
+check("today.js served no longer pops deadline history on undo", !todayJs.includes("dl.history.pop()"));
+check("review.js served logs the cascade-undo reversal", reviewJs.includes("Undid trigger move for") && reviewJs.includes("Trigger move undone: restored"));
+check("views.js served logs the calendar-drag-undo reversal", viewsJs.includes("Undid calendar move of") && viewsJs.includes("Calendar move undone: restored"));
+// Setup role list offers Law Clerk (Dec 5 UAT of ab757b7).
+check("index.html served offers Law Clerk at setup", home.text.includes('<option value="clerk">Law Clerk</option>'));
+check("core.js served translates the Law Clerk setup option", coreJs.includes('clerk: "roleLawClerk"'));
 console.log(`\nLive probe (${BASE}): ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

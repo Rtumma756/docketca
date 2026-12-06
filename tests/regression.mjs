@@ -675,6 +675,38 @@ for (const jur of ["BC", "AB", "FC"]) {
   // appears in its column with the first deadline.
   check("renderWhy hides the panel while setup is not done", appSrcFor("today.js").includes('if (!state.S.setupDone) { panel.classList.add("hidden"); return; }'));
 }
+// ---- 30. Undo writes a reversal to the audit trail (Dec 5 UAT of ab757b7) ----
+// Marking a deadline Done then Undo used to leave the matter Timeline
+// reading "Completed ..." with no record of the undo — a deadline that
+// was still pending read as completed. The audit trail is append-only:
+// every undo records its own reversal line in the activity log and in
+// each affected deadline's history, and the original line is never
+// deleted. All four undo paths had the gap (Done/verify popped the
+// per-deadline history entry; cascade/drag left the "moved" history
+// entries in place with no reversal anywhere). Rule-change decisions
+// and Discard have no undo bar at all — nothing to fix there.
+{
+  const todaySrc = appSrcFor("today.js");
+  const reviewSrc = appSrcFor("review.js");
+  const viewsSrc = appSrcFor("views.js");
+  check("Done undo logs 'Undid completion' to the activity trail", todaySrc.includes('log(`Undid ${undoneReopen ? "reopening" : "completion"} of'));
+  check("Done undo records the reversal in the deadline history", todaySrc.includes('what: undoneReopen ? "Undid reopening" : "Undid completion"'));
+  check("Done undo no longer pops the deadline history entry", !todaySrc.includes("dl.history.pop()"));
+  check("verify undo logs 'Undid verification' to the activity trail", todaySrc.includes('log(`Undid verification of'));
+  check("verify undo records the reversal in the deadline history", todaySrc.includes('what: "Undid verification"'));
+  check("cascade undo logs the reversal when the trigger moved", reviewSrc.includes('if (triggerMoved) log(`Undid trigger move for'));
+  check("cascade undo records a reversal in each moved deadline history", reviewSrc.includes('what: `Trigger move undone: restored ${p.dateISO}`'));
+  check("cascade undo logs no reversal for the no-op trigger", reviewSrc.includes("const triggerMoved = state.pendingCascade.newTriggerDate !== prevTrigger;"));
+  check("calendar-drag undo logs 'Undid calendar move' to the activity trail", viewsSrc.includes('log(`Undid calendar move of'));
+  check("calendar-drag undo records a reversal in each moved deadline history", viewsSrc.includes('what: `Calendar move undone: restored ${p.dateISO}`'));
+  check("no undo path deletes activity entries", !APP_SRC.includes("state.S.activity.splice") && !APP_SRC.includes("S.activity.pop()"));
+  // Setup sheet role list: the seeded demo persona is P. Nair — Law Clerk,
+  // but the list only offered Lawyer / Paralegal / Solo / Admin.
+  const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf-8");
+  check("setup role list offers Law Clerk", html.includes('<option value="clerk">Law Clerk</option>'));
+  check("applyLang translates the Law Clerk setup option", appSrcFor("core.js").includes('clerk: "roleLawClerk"'));
+  check("Law Clerk role label exists in both languages", STRINGS.en.roleLawClerk === "Law Clerk" && STRINGS.fr.roleLawClerk === "Auxiliaire juridique");
+}
 // ---- 18. Syntax: all JS files parse ----
 for (const f of ["rules.js", "i18n.js", "seed.js", "finance.js", "state.js", "core.js", "today.js", "review.js", "views.js", "app.js", "fin.js", "permissions.js"]) {
   try { execSync(`node --check ${f}`, { cwd: new URL("..", import.meta.url).pathname, stdio: "pipe" }); check(`node --check ${f}`, true); }
