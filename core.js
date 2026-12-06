@@ -205,8 +205,14 @@ export function applyLang() {
   $("discard-review").textContent = L("discard");
   $("review-unchecked").textContent = L("reviewUnchecked");
   $("rule-change-open").textContent = L("reviewEach");
+  // Today filter chips are re-labelled on every language pass — the map
+  // must cover every data-filter in index.html. A missing entry used to
+  // fall back to L("critical"), so the new "Overdue & at risk" chip
+  // rendered as a second "Critical" for the whole session (Dec 6 UAT of
+  // 7e5a6ad). The fallback is now the raw filter value, which can never
+  // silently duplicate another chip's label; §35 pins the coverage.
   document.querySelectorAll("#today-filters .chip").forEach((c) => {
-    c.textContent = L({ mine: "mine", everyone: "everyone", critical: "critical", overdue: "overdue" }[c.dataset.filter] || "critical");
+    c.textContent = L({ mine: "mine", everyone: "everyone", critical: "critical", overdue: "overdue", "overdue-risk": "overdueRisk" }[c.dataset.filter] || c.dataset.filter);
   });
   // Strings that were hardcoded English in index.html and never translated.
   $("step1-sample").textContent = L("step1Sample");

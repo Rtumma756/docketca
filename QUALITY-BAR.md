@@ -49,6 +49,10 @@ regression 416/416, DOM smoke 231/231, 390px sweep 32/32. The Dec 6
 Reports-cards-land-with-the-right-filter round (regression §34 +6,
 smoke +1 with row-count comparisons proving both landings) brings the
 counts to regression 422/422, DOM smoke 232/232, 390px sweep 32/32.
+The Dec 6 chip-label round (regression §35 +8, DOM smoke +3 with
+rendered-label assertions, live probe +3 marker checks) brings the
+counts to regression 430/430, DOM smoke 235/235, 390px sweep 32/32,
+live probe 104/104.
 
 ## Standing rules (user-set)
 
@@ -558,6 +562,45 @@ counts to regression 422/422, DOM smoke 232/232, 390px sweep 32/32.
     section 34 + DOM smoke (row-count comparisons prove the combined
     landing shows more rows than overdue-only and the Workload
     landing shows the full list) + live probe.
+58. Today filter chips render their own labels (Dec 6 UAT of 7e5a6ad):
+    applyLang re-labels the Today chips from a map that had no
+    "overdue-risk" entry and fell back to L("critical") — the new
+    "Overdue & at risk" chip rendered as a second "Critical" for the
+    whole session, even though the static index.html marker was right.
+    The map now has overdue-risk: "overdueRisk" (EN "Overdue & at
+    risk", FR "En retard et à risque"), and the fallback is the raw
+    filter value, which can never silently duplicate another chip's
+    label. Regression §35 pins the coverage (every data-filter in
+    index.html has a map entry) and the DOM smoke asserts the
+    rendered row reads Mine, Everyone, Critical, Overdue, Overdue &
+    at risk, with the combined chip active on the card landing.
+59. Overdue card subtitle states both counts (Dec 6 UAT of 7e5a6ad):
+    the hint read "Overdue · 2 At risk" with the overdue count only
+    in the big-num above it, so the subtitle could only be read by
+    combining the two elements — read two ways across visits ("3
+    Overdue · 2 At risk" vs "3 / Overdue · 2 At risk"; neither
+    variant's "/" exists in the template or CSS). The hint now
+    states both counts itself: "3 Overdue · 2 At risk". Regression
+    §35 + DOM smoke (hint matches N Overdue · M At risk, leading
+    number equals the card's big-num) + live probe.
+60. Seed deadline names are deterministic (Dec 6 UAT of 7e5a6ad,
+    investigated, not a code defect): the UAT's first load read the
+    Dec 29 item as "Court filing: affidavit of documents" and a
+    later render as "Serve affidavit of documents". That first
+    string exists nowhere in the repo or its history (git -S across
+    all commits: zero hits), the seed holds exactly one Dec 29
+    record — Chen, line on-docs, "Serve affidavit of documents",
+    the ON rule name unchanged since Phase 1 — every renderer reads
+    the same stored dl.name, and there is no rename path in the app.
+    No code change was needed; regression §35 pins the seed
+    (deterministic across rebuilds, exactly one Chen on-docs
+    deadline with its rule name, "Court filing" nowhere in the
+    sources) so any future drift is caught. The Google "Sync error"
+    badge in the same session is likewise seeded demo state by
+    design, not a defect: the seed sets Google to "Token expired —
+    reconnect to resume sync." with Outlook connected, and Settings
+    has a working reconnect (plus a simulate-failure button). Left
+    as-is.
 
 ## UAT checklist (live browser, as a user — Dec 5, 2026)
 

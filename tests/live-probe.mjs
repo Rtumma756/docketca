@@ -125,6 +125,13 @@ check("index.html served has the Overdue & at risk filter chip", home.text.inclu
 check("today.js served supports the overdue filter for the saved view", todayJs.includes('state.todayFilter === "overdue"'));
 check("index.html served has the Overdue filter chip", home.text.includes('data-filter="overdue"'));
 check("core.js served translates the Overdue chip", coreJs.includes('overdue: "overdue"'));
+// Chip-label round (Dec 6 UAT of 7e5a6ad): applyLang had no
+// "overdue-risk" entry and fell back to "Critical", so the new chip
+// rendered as a duplicate Critical; the overdue card's hint omitted
+// the overdue count, so the subtitle read two ways across visits.
+check("core.js served labels the Overdue & at risk chip", coreJs.includes('"overdue-risk": "overdueRisk"') && !coreJs.includes('|| "critical"'));
+check("i18n served has the Overdue & at risk label", (await get("/i18n.js")).text.includes('overdueRisk: "Overdue & at risk"'));
+check("views.js served states both counts in the overdue card hint", viewsJs.includes('${overdue.length} ${esc(L("overdue"))} · ${atRisk.length} ${esc(L("statusAtRisk"))}'));
 check("styles.css served marks navigable report cards", css.includes(".report-card[data-goto] { cursor: pointer; }"));
 console.log(`\nLive probe (${BASE}): ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

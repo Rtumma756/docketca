@@ -864,6 +864,45 @@ for (const jur of ["BC", "AB", "FC"]) {
   check("saved view 'Overdue — all matters' stays overdue-only", seedSrc.includes('{ id: "sv-2", name: "Overdue — all matters", filter: "overdue" }'));
   check("plain overdue filter still exists for the saved view", todaySrc.includes('if (state.todayFilter === "overdue") list = list.filter((d) => statusOf(d) === "Overdue");'));
 }
+// ---- 35. Today filter chips: every filter has a label, seed names are deterministic (Dec 6 UAT of 7e5a6ad) ----
+// Defect 1: applyLang re-labels the Today chips from a map that had no
+// "overdue-risk" entry and fell back to L("critical") — the new chip
+// rendered as a duplicate "Critical" for the whole session. The map
+// must cover every data-filter in index.html, and the fallback must
+// never be another chip's label.
+{
+  const coreSrc = appSrcFor("core.js");
+  const htmlSrc = fs.readFileSync(new URL("../index.html", import.meta.url), "utf-8");
+  const filtersBlock = htmlSrc.match(/id="today-filters"[\s\S]*?<\/div>/)?.[0] || "";
+  const filters = [...filtersBlock.matchAll(/data-filter="([^"]+)"/g)].map((m) => m[1]);
+  const mapSrc = coreSrc.match(/\{ mine: "mine"[\s\S]*?\}\[c\.dataset\.filter\]/)?.[0] || "";
+  check("every Today filter chip has an applyLang label entry", filters.length === 5 && filters.every((f) => mapSrc.includes(`"${f}"`)), `filters=${JSON.stringify(filters)} map=${mapSrc.slice(0, 120)}`);
+  check("applyLang chip fallback is not another chip's label", !coreSrc.includes('} [c.dataset.filter] || "critical"') && !/\[c\.dataset\.filter\] \|\| "critical"/.test(coreSrc));
+  check("overdueRisk label exists in EN + FR", STRINGS.en.overdueRisk === "Overdue & at risk" && typeof STRINGS.fr.overdueRisk === "string" && STRINGS.fr.overdueRisk.length > 0);
+}
+// Defect 2 (not reproducible in code — see report): the UAT's first load
+// read the Dec 29 item as "Court filing: affidavit of documents", a
+// string that exists nowhere in the repo or its history. The seed holds
+// exactly one Dec-29 record and every renderer reads the same stored
+// dl.name, so pin the seed: two builds must be identical, the on-docs
+// deadline keeps its rule name, and "Court filing" appears nowhere.
+{
+  const sig = (s) => JSON.stringify(s.deadlines.map((d) => [d.id, d.lineId, d.name, d.nameFr, d.dateISO]));
+  check("seed is deterministic across rebuilds (deadline names + dates)", sig(buildSeed()) === sig(buildSeed()));
+  const s = buildSeed();
+  const docs = s.deadlines.filter((d) => d.matterId === "m-chen" && d.lineId === "on-docs");
+  check("exactly one Chen on-docs deadline, named from the rule", docs.length === 1 && docs[0].name === "Serve affidavit of documents" && docs[0].nameFr === "Signifier l'affidavit de documents", `got ${JSON.stringify(docs.map((d) => d.name))}`);
+  check("no deadline is named 'Court filing: …'", s.deadlines.every((d) => !/Court filing/.test(d.name) && !/Court filing/.test(d.nameFr)));
+  check("'Court filing' appears nowhere in the app sources", !/Court filing/.test(APP_SRC));
+}
+// Defect 3: the overdue card's hint omitted the overdue count ("Overdue ·
+// 2 At risk"), so the subtitle could only be read by combining the
+// big-num above it — the UAT read it two ways across visits. The hint
+// now states both counts itself.
+{
+  const viewsSrc = appSrcFor("views.js");
+  check("overdue card hint states both counts (N Overdue · M At risk)", viewsSrc.includes('${overdue.length} ${esc(L("overdue"))} · ${atRisk.length} ${esc(L("statusAtRisk"))}'));
+}
 // ---- 18. Syntax: all JS files parse ----
 for (const f of ["rules.js", "i18n.js", "seed.js", "finance.js", "state.js", "core.js", "today.js", "review.js", "views.js", "app.js", "fin.js", "permissions.js"]) {
   try { execSync(`node --check ${f}`, { cwd: new URL("..", import.meta.url).pathname, stdio: "pipe" }); check(`node --check ${f}`, true); }

@@ -507,10 +507,25 @@ await page.waitForTimeout(300);
 // landed overdue-only). Capture the row count: the Workload landing
 // below must show more rows (the full list), and the overdue-only
 // saved view must show fewer.
-await page.locator('.report-card[data-goto="today"]').first().click();
+// The card subtitle must state both counts itself (Dec 6 UAT of
+// 7e5a6ad: the hint omitted the overdue count, so the subtitle could
+// only be read by combining the big-num above it — read two ways
+// across visits). The hint's leading number is the card's big-num.
+const overdueCard = page.locator('.report-card[data-goto="today"]').first();
+const overdueBig = (await overdueCard.locator(".big-num").innerText()).trim();
+const overdueHint = (await overdueCard.locator(".hint").innerText()).trim();
+check("Reports overdue card subtitle states both counts (N Overdue · M At risk)", new RegExp(`^${overdueBig} Overdue · \\d+ At risk$`).test(overdueHint), `got "${overdueHint}"`);
+await overdueCard.click();
 await page.waitForTimeout(300);
 const combinedRows = await page.locator("#today-list .dl-row").count();
 check("Reports overdue card navigates to Today with the Overdue & at risk filter", await page.locator("#view-today.active").count() === 1 && await page.locator('#today-filters .chip[data-filter="overdue-risk"].active').count() === 1);
+// The combined-filter chip must render its own label (Dec 6 UAT of
+// 7e5a6ad: applyLang had no "overdue-risk" entry and fell back to
+// "Critical", so the row read Mine, Everyone, Critical, Overdue,
+// Critical). Assert the rendered labels, not just the static marker.
+const chipLabels = (await page.locator("#today-filters .chip").allInnerTexts()).map((s) => s.trim());
+check("Today filter row reads Mine, Everyone, Critical, Overdue, Overdue & at risk (no duplicate Critical)", JSON.stringify(chipLabels) === JSON.stringify(["Mine", "Everyone", "Critical", "Overdue", "Overdue & at risk"]), `got ${JSON.stringify(chipLabels)}`);
+check("combined-filter chip is labelled 'Overdue & at risk', not 'Critical'", (await page.locator('#today-filters .chip[data-filter="overdue-risk"]').innerText()).trim() === "Overdue & at risk");
 await page.click("#nav-reports");
 await page.waitForTimeout(300);
 // The Workload card must clear any active filter: it lands with
