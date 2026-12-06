@@ -275,7 +275,7 @@ export function renderReports() {
   const unverified = open.filter((d) => d.critical && !d.verifiedBy);
   const grid = $("report-grid");
   grid.innerHTML = `
-    <div class="card report-card" data-goto="today" role="button" tabindex="0"><h2>${esc(L("overdueNearMiss"))}</h2><div class="big-num">${overdue.length}</div><div class="hint">${esc(L("overdue"))} · ${atRisk.length} ${esc(L("statusAtRisk"))}</div></div>
+    <div class="card report-card" data-goto="today" data-filter="overdue" role="button" tabindex="0"><h2>${esc(L("overdueNearMiss"))}</h2><div class="big-num">${overdue.length}</div><div class="hint">${esc(L("overdue"))} · ${atRisk.length} ${esc(L("statusAtRisk"))}</div></div>
     <div class="card report-card" data-goto="rulechange" role="button" tabindex="0"><h2>${esc(L("ruleImpact"))}</h2><div class="big-num">${state.S.ruleChanges.filter((r) => r.status === "open").length}</div><div class="hint">${esc(L("ruleChangeCentre"))}</div></div>
     <div class="card report-card" data-goto="today" role="button" tabindex="0"><h2>${esc(L("workload"))} <span class="tag">${esc(L("workloadPreview"))}</span></h2><div class="big-num">${open.length}</div><div class="hint">${esc(L("navToday"))} — ${state.S.users.map((u) => `${esc(u.initials)}: ${open.filter((d) => d.owner === u.id).length}`).join(" · ")}</div></div>
     <div class="card report-card report-card--static"><h2>${esc(L("docketFeeds"))}</h2><div class="hint">${esc(L("courtFeedsPreview"))}</div></div>
@@ -284,9 +284,17 @@ export function renderReports() {
   // "Rule-change impact" card used to be dead (Dec 5 UAT had to reach the
   // centre via ⌘K). The Docket feeds card is a Phase 3 preview with no
   // live feeds, so it stays static by design; the saved-view names are
-  // buttons that apply their filter (see applySavedView, above).
+  // buttons that apply their filter (see applySavedView, above). A card
+  // that carries a data-filter applies it on landing — the "Overdue &
+  // near-miss" card lands on Today with the Overdue filter on (Dec 5 UAT
+  // of a9585ca: it left "Everyone" active, unlike the saved view
+  // "Overdue — all matters"). The Workload card carries no filter, so it
+  // lands on Today with Everyone, as before.
   grid.querySelectorAll(".report-card[data-goto]").forEach((card) => {
-    const go = () => showView(card.dataset.goto);
+    const go = () => {
+      if (card.dataset.filter) applySavedView(card.dataset.filter);
+      else showView(card.dataset.goto);
+    };
     card.addEventListener("click", go);
     card.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
   });

@@ -43,6 +43,9 @@ reset-sheet checks) brings the counts to regression 402/402, DOM smoke
 224/224, 390px sweep 32/32. The Dec 5 Reports-cards-navigate round
 (regression §33, smoke card-navigation + saved-view checks) brings the
 counts to regression 414/414, DOM smoke 231/231, 390px sweep 32/32.
+The Dec 5 overdue-card-filter nit (regression §33 +2, smoke overdue-card
+check strengthened to assert the Overdue chip) brings the counts to
+regression 416/416, DOM smoke 231/231, 390px sweep 32/32.
 
 ## Standing rules (user-set)
 
@@ -516,6 +519,18 @@ counts to regression 414/414, DOM smoke 231/231, 390px sweep 32/32.
     (each card navigates, saved views apply their filters, feeds
     card does not navigate, keyboard Enter opens the centre) + live
     probe.
+56. Overdue & near-miss card applies the Overdue filter (Dec 5 UAT of
+    a9585ca): the card navigated to Today but left "Everyone" active —
+    its handler only called showView("today"), while the saved view
+    "Overdue — all matters" applies the filter first via applySavedView.
+    The card now carries data-filter="overdue" and the shared card
+    handler applies a card's filter through applySavedView (sets the
+    filter, clears the matter filter, syncs the Today chips, navigates),
+    so it lands exactly like the saved view: Overdue chip active, only
+    the 3 overdue items shown. The Workload card carries no filter and
+    still lands on Today with Everyone. Regression section 33 + DOM
+    smoke (overdue-card check now asserts the Overdue chip active) +
+    live probe.
 
 ## UAT checklist (live browser, as a user — Dec 5, 2026)
 

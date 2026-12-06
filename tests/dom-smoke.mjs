@@ -504,7 +504,7 @@ await page.click("#nav-reports");
 await page.waitForTimeout(300);
 await page.locator('.report-card[data-goto="today"]').first().click();
 await page.waitForTimeout(300);
-check("Reports overdue card navigates to Today", await page.locator("#view-today.active").count() === 1);
+check("Reports overdue card navigates to Today with the Overdue filter", await page.locator("#view-today.active").count() === 1 && await page.locator('#today-filters .chip[data-filter="overdue"].active').count() === 1);
 await page.click("#nav-reports");
 await page.waitForTimeout(300);
 await page.locator('.report-card[data-goto="today"]').nth(1).click();

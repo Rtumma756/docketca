@@ -825,6 +825,8 @@ for (const jur of ["BC", "AB", "FC"]) {
   const cssSrc = fs.readFileSync(new URL("../styles.css", import.meta.url), "utf-8");
   check("rule-impact card carries a destination (rulechange)", viewsSrc.includes('data-goto="rulechange"') && viewsSrc.includes('L("ruleImpact")'));
   check("overdue and workload cards carry a destination (today)", (viewsSrc.match(/data-goto="today"/g) || []).length === 2);
+  check("overdue card carries its filter (lands on Today with Overdue on)", viewsSrc.includes('data-goto="today" data-filter="overdue"'));
+  check("report-card handler applies a card filter via applySavedView", viewsSrc.includes("if (card.dataset.filter) applySavedView(card.dataset.filter);"));
   check("report cards wire click + keyboard to showView", viewsSrc.includes('card.addEventListener("click", go)') && viewsSrc.includes('showView(card.dataset.goto)') && viewsSrc.includes('if (e.key === "Enter" || e.key === " ")'));
   check("report cards are buttons for assistive tech", viewsSrc.includes('role="button" tabindex="0"'));
   check("docket-feeds card is static (no destination exists — Phase 3 preview)", viewsSrc.includes('report-card--static"><h2>${esc(L("docketFeeds"))}'));
